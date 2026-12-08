@@ -1,10 +1,11 @@
 ## Read API over mutual TLS: a server thread on a free port, clients with a
 ## good certificate, without one, with one from another CA and with a wrong
 ## server name. Test keys and certificates are made with `openssl` in a
-## temporary directory. Results: build/t_server.xml (JUnit).
+## temporary directory (testpki.nim). Results: build/t_server.xml (JUnit).
 
-import std/[atomics, os, osproc, streams, strutils, unittest, uri]
+import std/[atomics, os, streams, unittest, uri]
 import ringstore/[http, server, store, tls]
+import testpki
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_server.xml", fmWrite))
 addOutputFormatter(junit)
@@ -12,31 +13,14 @@ addOutputFormatter(junit)
 let pki = getTempDir() / "ringstore-t-server-pki"
 let dataDir = getTempDir() / "ringstore-t-server-data"
 
-proc sh(cmd: string) =
-  let (output, code) = execCmdEx(cmd, workingDir = pki)
-  doAssert code == 0, cmd & "\n" & output
-
-proc makeCa(name: string) =
-  sh "openssl ecparam -name prime256v1 -genkey -noout -out " & name & ".key"
-  sh "openssl req -x509 -new -key " & name & ".key -subj /CN=" & name &
-     " -days 2 -out " & name & ".pem"
-
-proc makeCert(ca, name, san: string) =
-  sh "openssl ecparam -name prime256v1 -genkey -noout -out " & name & ".key"
-  sh "openssl req -new -key " & name & ".key -subj /CN=" & name & " -out " & name & ".csr"
-  writeFile(pki / name & ".ext", "subjectAltName=DNS:" & san &
-            "\nextendedKeyUsage=serverAuth,clientAuth\n")
-  sh "openssl x509 -req -in " & name & ".csr -CA " & ca & ".pem -CAkey " & ca &
-     ".key -CAcreateserial -days 2 -extfile " & name & ".ext -out " & name & ".pem"
-
 proc pem(name: string): string = readFile(pki / name)
 
 removeDir(pki)
 createDir(pki)
-makeCa("ca")
-makeCa("otherca")
-makeCert("ca", "node", "ringstore-test")
-makeCert("otherca", "stranger", "ringstore-test")
+makeCa(pki, "ca")
+makeCa(pki, "otherca")
+makeCert(pki, "ca", "node", "ringstore-test")
+makeCert(pki, "otherca", "stranger", "ringstore-test")
 
 removeDir(dataDir)
 const step = 10
@@ -105,6 +89,27 @@ suite "server":
     var c = client("ca.pem", "node.pem", "node.key", name = "someone-else")
     expect HttpError:
       discard c.fetch("/healthz")
+
+  test "a workload and a node read as lanes":
+    var c = client("ca.pem", "node.pem", "node.key")
+    let (s1, ls) = c.fetch("/v1/workload?namespace=ns&kind=Pod&name=p&metric=ccpu&to=" &
+                           $((base + 1) * step))
+    check s1 == 200
+    check ls == @["lane ns Pod p p c", "piece p n1 " & $(base * step) & " " & $((base + 1) * step),
+                  $(base * step) & " 0.5", $((base + 1) * step) & " 1.5"]
+    var c2 = client("ca.pem", "node.pem", "node.key")
+    let (s2, ls2) = c2.fetch("/v1/node?node=n1&metric=ccpu&container=c&from=" & $((base + 39) * step))
+    check s2 == 200
+    check ls2 == @["lane ns Pod p p c", "piece p n1 " & $((base + 39) * step) & " " &
+                   $((base + 39) * step), $((base + 39) * step) & " 39.5"]
+
+  test "a lane request without its parameters is refused with 400":
+    for path in ["/v1/workload?namespace=ns&kind=Pod&metric=ccpu",
+                 "/v1/workload?namespace=ns&kind=Pod&name=p&metric=nmem",
+                 "/v1/node?metric=ccpu", "/v1/node?node=n1&metric=bogus",
+                 "/v1/node?node=n1&metric=ccpu&grace=-1"]:
+      var c = client("ca.pem", "node.pem", "node.key")
+      check c.fetch(path)[0] == 400
 
   test "unknown path and missing key":
     var c = client("ca.pem", "node.pem", "node.key")

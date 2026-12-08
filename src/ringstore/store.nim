@@ -21,9 +21,13 @@
 ## sorted by id, 16-byte footer (u64 index offset, u32 count, tag). An entry
 ## is u8 block count, then per block u32 length and an inner codec block
 ## (level 0: one block; other levels: last, min, max, avg). Little endian.
+## The entry with id OwnersId (the last one) is the owner table of the pods
+## the file holds series of (owners.nim); in a segment it is u32 length and
+## the table compressed with zstd. The presence digest of a file covers its
+## series and its owner table; window files have one too.
 
 import std/[algorithm, hashes, math, os, posix, strutils, tables, times]
-import codec
+import codec, owners
 
 const
   WinMagic = "RSWIN001"
@@ -32,6 +36,7 @@ const
   FtrLen = 16
   IdxLen = 12
   AggNames* = ["last", "min", "max", "avg"]
+  OwnersId* = 0xFFFFFFFE'u32    ## entry id of the owner table
 
 type
   LevelSpec* = object
@@ -43,6 +48,10 @@ type
     window*: int64              ## first level-0 slot of the head window (0 = not started)
     ids: Table[Hash, int32]     ## hash of the key -> id; keys stay on disk
     hashes: seq[uint64]         ## id -> keyHash, the same on every replica
+    pods: seq[string]           ## pod index -> "namespace \x1f pod"
+    podIdx: Table[Hash, int32]
+    seriesPod: seq[int32]       ## id -> pod index, -1 for a node series
+    owners: Table[int32, Owner] ## pod index -> owner, as last listed
     headVals: seq[float64]      ## id * windowSlots + offset
     headMask: seq[uint64]
     keysFd: cint
@@ -152,6 +161,10 @@ proc seriesDigest*(kh: uint64, bits: openArray[byte]): uint64 =
   for b in bits: h = mix64(h xor uint64(b))
   mix64(h xor uint64(bits.len))
 
+proc ownersDigest*(t: OwnerTable): uint64 =
+  ## The part of an owner table in a digest; does not depend on order.
+  for k, o in t: result += mix64(keyHash(ownerRecord(k, o)) xor 0x6f776e657273'u64)
+
 type
   IdxEntry* = object
     id*: uint32
@@ -235,6 +248,10 @@ proc packEntry(blocks: seq[seq[byte]]): seq[byte] =
   for b in blocks:
     result.putU(uint64(b.len), 4)
     result.add b
+
+proc seriesEntry*(present: openArray[bool], vals: openArray[float64]): seq[byte] =
+  ## One level-0 series as an entry of a sealed file (decodeEntry reads it).
+  zstdCompress(packEntry(@[encodeBlock(present, vals)]))
 
 proc decodeEntry*(t: TableFile, payload: seq[byte], blocks: var Blocks) =
   let raw = if t.sealed: zstdDecompress(payload, 8 * maxInnerBytes()) else: payload
@@ -349,6 +366,20 @@ proc keyNames*(dir: string): Table[int32, string] =
   readKeys(dir / "keys.log", proc (id: int32, key: string) = t[id] = key)
   t
 
+proc podOfKey(key: string): string =
+  ## "namespace \x1f pod" of a pod or container series, "" otherwise.
+  let f = key.split('\x1f')
+  if f.len == 5 and f[3].len > 0: podKey(f[2], f[3]) else: ""
+
+proc podIndex(s: var Store, pk: string): int32 =
+  if pk.len == 0: return -1
+  let h = hash(pk)
+  result = s.podIdx.getOrDefault(h, -1)
+  if result < 0:
+    result = int32(s.pods.len)
+    s.podIdx[h] = result
+    s.pods.add pk
+
 proc idFor(s: var Store, key: string): int32 =
   let h = hash(key)
   result = s.ids.getOrDefault(h, -1)
@@ -356,6 +387,7 @@ proc idFor(s: var Store, key: string): int32 =
   result = int32(s.ids.len)
   s.ids[h] = result
   s.hashes.add keyHash(key)
+  s.seriesPod.add s.podIndex(podOfKey(key))
   var rec: seq[byte]
   rec.putU(uint64(result), 4)
   rec.putU(uint64(key.len), 2)
@@ -384,12 +416,17 @@ proc newStore*(dir: string, windowSlots: int, levels: seq[LevelSpec]): Store =
   result = Store(dir: dir, windowSlots: windowSlots, levels: levels, keysFd: -1)
   var ids: Table[Hash, int32]
   var hashes: seq[uint64]
+  var podKeys: seq[string]
   readKeys(dir / "keys.log", proc (id: int32, key: string) =
     ids[hash(key)] = id
-    if int(id) >= hashes.len: hashes.setLen int(id) + 1
-    hashes[id] = keyHash(key))
+    if int(id) >= hashes.len:
+      hashes.setLen int(id) + 1
+      podKeys.setLen int(id) + 1
+    hashes[id] = keyHash(key)
+    podKeys[id] = podOfKey(key))
   result.ids = ids
   result.hashes = hashes
+  for pk in podKeys: result.seriesPod.add result.podIndex(pk)
   result.keysFd = posix.open(cstring(dir / "keys.log"), O_WRONLY or O_CREAT or O_APPEND, 0o640)
   result.headVals.setLen ids.len * windowSlots
   result.headMask.setLen ids.len
@@ -404,6 +441,40 @@ proc seriesId*(s: var Store, key: string): int32 =
 
 proc hashOf*(s: Store, id: int32): uint64 =
   if id >= 0 and int(id) < s.hashes.len: s.hashes[id] else: 0
+
+proc hashOfAll*(s: Store): seq[uint64] = s.hashes
+  ## id -> keyHash of every series (a copy).
+
+proc setOwners*(s: var Store, listed: openArray[(string, string, Owner)]) =
+  ## The owners from a listing of pods (namespace, pod, owner). Owners of
+  ## pods that are not listed any more are kept while the head window holds
+  ## their series, then dropped: a window file keeps what it needs.
+  var t: Table[int32, Owner]
+  for id, m in s.headMask:
+    if m != 0:
+      let p = s.seriesPod[id]
+      if p >= 0 and p in s.owners: t[p] = s.owners[p]
+  for (ns, pod, o) in listed: t[s.podIndex(podKey(ns, pod))] = o
+  s.owners = t
+
+proc knowsOwner*(s: Store, ns, pod: string): bool =
+  let p = s.podIdx.getOrDefault(hash(podKey(ns, pod)), -1)
+  p >= 0 and p in s.owners
+
+proc packOwners(t: OwnerTable, sealed: bool): seq[byte] =
+  let raw = encodeOwners(t)
+  if not sealed: return raw
+  result.putU(uint64(raw.len), 4)
+  result.add zstdCompress(raw)
+
+proc unpackOwners(payload: openArray[byte], sealed: bool, t: var OwnerTable) =
+  if not sealed:
+    decodeOwners(payload, t)
+    return
+  if payload.len < 4: raise newException(ValueError, "short owner entry")
+  let n = int(getU(payload, 0, 4))
+  if n > 16 shl 20: raise newException(ValueError, "owner table too large")
+  decodeOwners(zstdDecompress(payload.toOpenArray(4, payload.len - 1), n), t)
 
 proc slotOf*(s: Store, tsMs: int64): int64 = tsMs div 1000 div s.step
 
@@ -442,6 +513,16 @@ proc writeWindow(s: var Store): bool =
       present[j] = ((m shr j) and 1) == 1
       if present[j]: vals.add s.headVals[id * s.windowSlots + j]
     tw.addEntry(id, packEntry(@[encodeBlock(present, vals)]))
+    tw.digest += seriesDigest(s.hashes[id], presenceBits(present))
+  var ot: OwnerTable
+  for id in 0 ..< s.headMask.len:
+    if s.headMask[id] != 0:
+      let p = s.seriesPod[id]
+      if p >= 0 and p in s.owners: ot[s.pods[p]] = s.owners[p]
+  if ot.len > 0:
+    tw.addEntry(int(OwnersId), packOwners(ot, false))
+    tw.digest += ownersDigest(ot)
+  if tw.digest == 0: tw.digest = 1
   tw.endTable("RSWE", s.bytesWritten)
 
 proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
@@ -490,6 +571,21 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
     for c in cursors:
       if not c.done: minId = min(minId, c.cur.id)
     if minId == high(uint32): break
+    if minId == OwnersId:                  # the owner tables: their union
+      var ot: OwnerTable
+      for c in cursors.mitems:
+        if c.done or c.cur.id != OwnersId: continue
+        readPayload(c.t, c.cur, payload)
+        try:
+          unpackOwners(payload, c.t.sealed, ot)
+        except ValueError:
+          inc s.writeErrors
+        c.advance()
+      if ot.len > 0:
+        seg.addEntry(int(OwnersId), packOwners(ot, true))
+        seg.digest += ownersDigest(ot)
+        if next: nxt.addEntry(int(OwnersId), packOwners(ot, false))
+      continue
     var nb = 0
     for c in cursors.mitems:
       if c.done or c.cur.id != minId: continue
@@ -595,16 +691,19 @@ proc flush*(s: var Store) =
   s.maintain(s.window * s.step)
 
 proc writePatch*(s: var Store, level: int, first: int64, slots: int,
-                 entries: var seq[(int32, seq[bool], seq[float64])]): bool =
+                 entries: var seq[(int32, seq[bool], seq[float64])],
+                 owners: OwnerTable = initTable[string, Owner]()): bool =
   ## A window file of level `level` that starts at `first`: the repair path
-  ## puts the slots it filled there. It is sealed with the span by `maintain`.
-  if entries.len == 0: return true
+  ## puts the slots it filled and the owners it lacked there. It is merged
+  ## with the rest of its span when the span is sealed (again).
+  if entries.len == 0 and owners.len == 0: return true
   entries.sort(proc (a, b: (int32, seq[bool], seq[float64])): int = cmp(a[0], b[0]))
   let final = levelDir(s.dir, level) / ("w-" & $first & "-" & stamp() & ".rw")
   var tw = beginTable(final, WinMagic, first, s.levels[level].step, slots)
   if not tw.w.ok: return false
   for (id, present, vals) in entries:
     tw.addEntry(int(id), packEntry(@[encodeBlock(present, vals)]))
+  if owners.len > 0: tw.addEntry(int(OwnersId), packOwners(owners, false))
   tw.endTable("RSWE", s.bytesWritten)
 
 proc close*(s: var Store) =
@@ -629,32 +728,180 @@ proc idOf*(dir, key: string): int32 =
   for i, k in keyNames(dir):
     if k == key: return i
 
-proc history*(dir: string, id: int32, level = 0, agg = 0): seq[(int64, float64)] =
-  ## (unix seconds, value) of one series on one level, oldest first; on a
-  ## level above 0, `agg` picks last, min, max or avg (see AggNames).
+proc findEntry*(t: TableFile, id: uint32, e: var IdxEntry): bool =
+  ## Binary search of the index (sorted by id); reads O(log n) index entries.
+  var lo = 0
+  var hi = t.count - 1
+  var buf: array[IdxLen, byte]
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    if not preadAll(t.fd, buf, t.indexOff + int64(mid) * IdxLen):
+      raise newException(IOError, "index read failed in " & t.path)
+    let got = uint32(getU(buf, 0, 4))
+    if got == id:
+      e = IdxEntry(id: got, off: uint32(getU(buf, 4, 4)), len: uint32(getU(buf, 8, 4)))
+      return true
+    if got < id: lo = mid + 1 else: hi = mid - 1
+  false
+
+proc history*(dir: string, id: int32, level = 0, agg = 0,
+              fromS = low(int64), toS = high(int64)): seq[(int64, float64)] =
+  ## (unix seconds, value) of one series on one level within [fromS, toS],
+  ## oldest first; when files overlap, the later file wins. On a level above
+  ## 0, `agg` picks last, min, max or avg (see AggNames).
   if id < 0: return
-  var bySlot: Table[int64, float64]
   var payload: seq[byte]
   var blocks: Blocks
-  var step = 0
+  var e: IdxEntry
   for (kind, first, path) in tableFiles(levelDir(dir, level)):
     var t = openTable(path)
-    step = t.step
-    for e in t.entries:
-      if e.id == uint32(id):
-        readPayload(t, e, payload)
-        decodeEntry(t, payload, blocks)
-        let b = if blocks.len == 1: 0 else: agg
-        if b < blocks.len:
-          var k = 0
-          for j, pr in blocks[b].present:
-            if pr:
-              bySlot[(t.first + j) * t.step] = blocks[b].vals[k]
-              inc k
-        break
-    t.close()
-  for sec, val in bySlot: result.add (sec, val)
+    defer: t.close()
+    if (t.first + t.slots) * t.step <= fromS or t.first * t.step > toS: continue
+    if not t.findEntry(uint32(id), e): continue
+    readPayload(t, e, payload)
+    decodeEntry(t, payload, blocks)
+    let b = if blocks.len == 1: 0 else: agg
+    if b >= blocks.len: continue
+    var k = 0
+    for j, pr in blocks[b].present:
+      if pr:
+        let sec = (t.first + j) * t.step
+        if sec >= fromS and sec <= toS: result.add (sec, blocks[b].vals[k])
+        inc k
+  # stable sort by time, then keep the last value of each time (later file)
   result.sort(proc (a, b: (int64, float64)): int = cmp(a[0], b[0]))
+  var w = 0
+  for i in 0 ..< result.len:
+    if w > 0 and result[w - 1][0] == result[i][0]:
+      result[w - 1] = result[i]
+    else:
+      result[w] = result[i]
+      inc w
+  result.setLen w
 
-proc history*(dir, key: string, level = 0, agg = 0): seq[(int64, float64)] =
-  history(dir, idOf(dir, key), level, agg)
+proc history*(dir, key: string, level = 0, agg = 0,
+              fromS = low(int64), toS = high(int64)): seq[(int64, float64)] =
+  history(dir, idOf(dir, key), level, agg, fromS, toS)
+
+# ---------------------------------------------------------------- ranges
+
+type
+  SeriesProc* = proc (id: uint32, present: seq[bool], vals: seq[float64]) {.closure, gcsafe.}
+  HashProc* = proc (id: uint32): uint64 {.closure, gcsafe.}
+
+proc rangeFiles(dir: string, level: int, first: int64, slots: int): seq[TableFile] =
+  ## Open files of a level that hold slots of [first, first + slots), in the
+  ## order of tableFiles (a later one wins).
+  for (kind, f, path) in tableFiles(levelDir(dir, level)):
+    var t = openTable(path)
+    if t.first < first + slots and t.first + t.slots > first: result.add t
+    else: t.close()
+
+proc mergeRange*(dir: string, level: int, first: int64, slots: int,
+                 onSeries: SeriesProc, owners: var OwnerTable) =
+  ## Every series with a slot in [first, first + slots) of a level, merged
+  ## over the files that hold the range (a later file wins per slot), one
+  ## series at a time in id order, with `present` cut to the range; and the
+  ## union of their owner tables. Level 0 only (one block per entry).
+  doAssert level == 0
+  var cursors: seq[Cursor]
+  for t in rangeFiles(dir, level, first, slots):
+    var c = Cursor(t: t)
+    c.advance()
+    cursors.add c
+  defer:
+    for c in cursors.mitems: c.t.close()
+  var payload: seq[byte]
+  var blocks: Blocks
+  var has = newSeq[bool](slots)
+  var vals = newSeq[float64](slots)
+  while true:
+    var minId = high(uint32)
+    for c in cursors:
+      if not c.done: minId = min(minId, c.cur.id)
+    if minId == high(uint32): break
+    if minId == OwnersId:
+      for c in cursors.mitems:
+        if c.done or c.cur.id != OwnersId: continue
+        readPayload(c.t, c.cur, payload)
+        unpackOwners(payload, c.t.sealed, owners)
+        c.advance()
+      continue
+    for i in 0 ..< slots: has[i] = false
+    var any = false
+    for c in cursors.mitems:
+      if c.done or c.cur.id != minId: continue
+      readPayload(c.t, c.cur, payload)
+      decodeEntry(c.t, payload, blocks)
+      let off = int(c.t.first - first)
+      var k = 0
+      for j, p in blocks[0].present:
+        if p:
+          let i = off + j
+          if i >= 0 and i < slots:
+            has[i] = true
+            vals[i] = blocks[0].vals[k]
+            any = true
+          inc k
+      c.advance()
+    if not any: continue
+    var vs: seq[float64]
+    for i in 0 ..< slots:
+      if has[i]: vs.add vals[i]
+    onSeries(minId, has, vs)
+
+proc rangeDigest*(dir: string, level: int, first: int64, slots: int,
+                  hashOf: HashProc): uint64 =
+  ## Presence digest of [first, first + slots): the one recorded in the file
+  ## when a single file is exactly that range, computed otherwise. 0 when the
+  ## range holds nothing.
+  let files = rangeFiles(dir, level, first, slots)
+  var fast = 0'u64
+  if files.len == 1 and files[0].first == first and files[0].slots == slots:
+    fast = files[0].digest
+  for t in files:
+    var x = t
+    x.close()
+  if fast != 0 or files.len == 0: return fast
+  var d = 0'u64
+  var owners: OwnerTable
+  mergeRange(dir, level, first, slots, proc (id: uint32, present: seq[bool],
+             vals: seq[float64]) {.gcsafe.} =
+    d += seriesDigest(hashOf(id), presenceBits(present)), owners)
+  d += ownersDigest(owners)
+  if d == 0: d = 1
+  d
+
+proc units*(dir: string, level: int): seq[(int64, int)] =
+  ## (first slot, slots) of every file of a level, each once, oldest first:
+  ## a sealed span, a window of the open span, or a patch of either.
+  var seen: seq[(int64, int)]
+  for (kind, f, path) in tableFiles(levelDir(dir, level)):
+    try:
+      var t = openTable(path)
+      let u = (t.first, t.slots)
+      t.close()
+      if u notin seen: seen.add u
+    except IOError:
+      discard                      # a damaged file is not offered
+  seen
+
+proc ownersIn*(dir: string, level: int, fromS, toS: int64): OwnerTable =
+  ## The union of the owner tables of the files of a level that hold any
+  ## time of [fromS, toS].
+  var e: IdxEntry
+  var payload: seq[byte]
+  for (kind, f, path) in tableFiles(levelDir(dir, level)):
+    var t: TableFile
+    try:
+      t = openTable(path)
+    except IOError:
+      continue
+    defer: t.close()
+    if (t.first + t.slots) * t.step <= fromS or t.first * t.step > toS: continue
+    if not t.findEntry(OwnersId, e): continue
+    readPayload(t, e, payload)
+    try:
+      unpackOwners(payload, t.sealed, result)
+    except ValueError:
+      discard
