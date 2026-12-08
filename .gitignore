@@ -1,0 +1,5 @@
+bench/data/
+build/
+nimcache/
+*.xml
+secrets/

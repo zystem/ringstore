@@ -1,0 +1,73 @@
+## Parser for the lines of kubelet `/metrics/resource` (Prometheus text format).
+## Only the series ringstore keeps are returned; the rest is skipped without
+## allocating.
+
+import std/parseutils
+
+type
+  Kind* = enum
+    kNone, kContainerCpu, kContainerMem, kPodCpu, kPodMem, kNodeCpu, kNodeMem
+  Sample* = object
+    kind*: Kind
+    namespace*, pod*, container*: string
+    value*: float64
+    tsMs*: int64     ## 0 when the line has no timestamp
+
+const kindNames: array[Kind, string] = ["", "container_cpu_usage_seconds_total",
+  "container_memory_working_set_bytes", "pod_cpu_usage_seconds_total",
+  "pod_memory_working_set_bytes", "node_cpu_usage_seconds_total",
+  "node_memory_working_set_bytes"]
+
+const kindCodes*: array[Kind, string] = ["", "ccpu", "cmem", "pcpu", "pmem", "ncpu", "nmem"]
+
+proc eq(line: openArray[char], a, b: int, s: string): bool {.inline.} =
+  if b - a != s.len: return false
+  for i in 0 ..< s.len:
+    if line[a + i] != s[i]: return false
+  true
+
+proc parseLine*(line: openArray[char], s: var Sample): bool =
+  ## true when `s` was filled with a kept series.
+  if line.len == 0 or line[0] == '#': return false
+  var i = 0
+  while i < line.len and line[i] notin {'{', ' '}: inc i
+  s.kind = kNone
+  for k in kContainerCpu .. kNodeMem:
+    if eq(line, 0, i, kindNames[k]):
+      s.kind = k
+      break
+  if s.kind == kNone: return false
+  s.namespace.setLen 0
+  s.pod.setLen 0
+  s.container.setLen 0
+  if i < line.len and line[i] == '{':
+    inc i
+    while i < line.len and line[i] != '}':
+      let ks = i
+      while i < line.len and line[i] != '=': inc i
+      let ke = i
+      i += 2                        # ="
+      var target: ptr string = nil
+      if eq(line, ks, ke, "namespace"): target = s.namespace.addr
+      elif eq(line, ks, ke, "pod"): target = s.pod.addr
+      elif eq(line, ks, ke, "container"): target = s.container.addr
+      while i < line.len and line[i] != '"':
+        var c = line[i]
+        if c == '\\' and i + 1 < line.len:
+          inc i
+          c = (if line[i] == 'n': '\n' else: line[i])
+        if target != nil: target[].add c
+        inc i
+      inc i                         # closing quote
+      if i < line.len and line[i] == ',': inc i
+    inc i                           # }
+  while i < line.len and line[i] == ' ': inc i
+  let used = parseFloat(line.toOpenArray(i, line.len - 1), s.value)
+  if used == 0: return false
+  i += used
+  while i < line.len and line[i] == ' ': inc i
+  s.tsMs = 0
+  if i < line.len:
+    var ts: BiggestInt
+    if parseBiggestInt(line.toOpenArray(i, line.len - 1), ts) > 0: s.tsMs = ts
+  true
