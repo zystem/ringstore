@@ -1,0 +1,34 @@
+# Build and test on every pull request and on main. The job builds the
+# binary and every tests/t_*.nim with Nim 2.4.0 and the nim-bearssl commit
+# pinned in ringstore.nimble; tools/ci.py decides from the JUnit XML files.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: python3 -I tools/ci.py --install-nim "$RUNNER_TEMP/nim"
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit
+          path: build/*.xml
+          if-no-files-found: error
