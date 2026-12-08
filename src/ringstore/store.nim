@@ -17,7 +17,7 @@
 ##   l<N>/w-<first>-<stamp>.rw     window file (entries not compressed)
 ##   l<N>/s-<first>.rs             sealed segment (entries zstd-compressed)
 ## Window and segment files: 32-byte header (magic, first slot, step, slots
-## per block, 0), entries, index of count × (u32 id, u32 offset, u32 length)
+## per block, u64 presence digest: segments only, 0 = not recorded), entries, index of count × (u32 id, u32 offset, u32 length)
 ## sorted by id, 16-byte footer (u64 index offset, u32 count, tag). An entry
 ## is u8 block count, then per block u32 length and an inner codec block
 ## (level 0: one block; other levels: last, min, max, avg). Little endian.
@@ -42,6 +42,7 @@ type
     levels*: seq[LevelSpec]
     window*: int64              ## first level-0 slot of the head window (0 = not started)
     ids: Table[Hash, int32]     ## hash of the key -> id; keys stay on disk
+    hashes: seq[uint64]         ## id -> keyHash, the same on every replica
     headVals: seq[float64]      ## id * windowSlots + offset
     headMask: seq[uint64]
     keysFd: cint
@@ -118,21 +119,47 @@ proc syncDir(dir: string) =
 
 # ---------------------------------------------------------------- files
 
-proc header(magic: string, first: int64, step, slots, count: int): seq[byte] =
+proc header(magic: string, first: int64, step, slots: int): seq[byte] =
   for c in magic: result.add byte(c)
   result.putU(cast[uint64](first), 8)
   result.putU(uint64(step), 4)
   result.putU(uint64(slots), 4)
-  result.putU(uint64(count), 4)
-  result.putU(0, 4)
+  result.putU(0, 8)             # presence digest, set when the table ends
+
+# ---------------------------------------------------------------- hashes
+
+proc keyHash*(key: string): uint64 =
+  ## FNV-1a 64 of the key: names a series across replicas (ids are local).
+  result = 0xcbf29ce484222325'u64
+  for c in key: result = (result xor uint64(ord(c))) * 0x100000001b3'u64
+
+proc mix64(x: uint64): uint64 =
+  var z = x + 0x9e3779b97f4a7c15'u64
+  z = (z xor (z shr 30)) * 0xbf58476d1ce4e5b9'u64
+  z = (z xor (z shr 27)) * 0x94d049bb133111eb'u64
+  z xor (z shr 31)
+
+proc presenceBits*(present: openArray[bool]): seq[byte] =
+  ## Slot i is bit i mod 8 of byte i div 8.
+  result = newSeq[byte]((present.len + 7) div 8)
+  for i, p in present:
+    if p: result[i div 8] = result[i div 8] or byte(1 shl (i mod 8))
+
+proc seriesDigest*(kh: uint64, bits: openArray[byte]): uint64 =
+  ## The part of one series in a span digest. A span digest is the sum of
+  ## these over its series, so it does not depend on the order of local ids.
+  var h = kh
+  for b in bits: h = mix64(h xor uint64(b))
+  mix64(h xor uint64(bits.len))
 
 type
-  IdxEntry = object
-    id: uint32
-    off, len: uint32
+  IdxEntry* = object
+    id*: uint32
+    off*, len*: uint32
   TableFile* = object         ## an open window or segment file
     fd*: cint
     first*: int64
+    digest*: uint64           ## presence digest of a segment (0 = not recorded)
     step*, slots*, count*: int
     indexOff: int64
     sealed*: bool
@@ -159,6 +186,7 @@ proc openTable*(path: string): TableFile =
   result.first = cast[int64](getU(h, 8, 8))
   result.step = int(getU(h, 16, 4))
   result.slots = int(getU(h, 20, 4))
+  result.digest = getU(h, 24, 8)
   result.count = int(getU(f, 8, 4))
   result.indexOff = int64(getU(f, 0, 8))
   if result.step <= 0 or result.indexOff < HdrLen or
@@ -229,12 +257,13 @@ type TableWriter = object
   index: seq[byte]
   count: int
   tmp, final: string
+  digest: uint64
 
 proc beginTable(final, magic: string, first: int64, step, slots: int): TableWriter =
   result.final = final
   result.tmp = final & ".tmp"
   result.w = openWriter(result.tmp)
-  result.w.add header(magic, first, step, slots, 0)
+  result.w.add header(magic, first, step, slots)
 
 proc addEntry(t: var TableWriter, id: int, payload: openArray[byte]) =
   t.index.putU(uint64(id), 4)
@@ -251,6 +280,12 @@ proc endTable(t: var TableWriter, tag: string, written: var int64): bool =
   ftr.putU(uint64(t.count), 4)
   for c in tag: ftr.add byte(c)
   t.w.add ftr
+  if t.digest != 0 and t.w.ok:
+    if not writeAllFd(t.w.fd, t.w.buf): t.w.ok = false
+    t.w.buf.setLen 0
+    var d: seq[byte]
+    d.putU(t.digest, 8)
+    if pwrite(t.w.fd, d[0].addr, 8, Off(24)) != 8: t.w.ok = false
   if not t.w.finish(): return false
   written += t.w.pos
   try:
@@ -264,7 +299,7 @@ proc endTable(t: var TableWriter, tag: string, written: var int64): bool =
 
 proc levelDir*(dir: string, level: int): string = dir / ("l" & $level)
 
-proc spanStart(spanSlots: int, slot: int64): int64 =
+proc spanStart*(spanSlots: int, slot: int64): int64 =
   slot - floorMod(slot, int64(spanSlots))
 
 proc stamp(): string =
@@ -320,6 +355,7 @@ proc idFor(s: var Store, key: string): int32 =
   if result >= 0: return
   result = int32(s.ids.len)
   s.ids[h] = result
+  s.hashes.add keyHash(key)
   var rec: seq[byte]
   rec.putU(uint64(result), 4)
   rec.putU(uint64(key.len), 2)
@@ -347,8 +383,13 @@ proc newStore*(dir: string, windowSlots: int, levels: seq[LevelSpec]): Store =
   for i in 0 ..< levels.len: createDir(levelDir(dir, i))
   result = Store(dir: dir, windowSlots: windowSlots, levels: levels, keysFd: -1)
   var ids: Table[Hash, int32]
-  readKeys(dir / "keys.log", proc (id: int32, key: string) = ids[hash(key)] = id)
+  var hashes: seq[uint64]
+  readKeys(dir / "keys.log", proc (id: int32, key: string) =
+    ids[hash(key)] = id
+    if int(id) >= hashes.len: hashes.setLen int(id) + 1
+    hashes[id] = keyHash(key))
   result.ids = ids
+  result.hashes = hashes
   result.keysFd = posix.open(cstring(dir / "keys.log"), O_WRONLY or O_CREAT or O_APPEND, 0o640)
   result.headVals.setLen ids.len * windowSlots
   result.headMask.setLen ids.len
@@ -356,6 +397,13 @@ proc newStore*(dir: string, windowSlots: int, levels: seq[LevelSpec]): Store =
 proc step*(s: Store): int = s.levels[0].step
 
 proc seriesCount*(s: Store): int = s.ids.len
+
+proc seriesId*(s: var Store, key: string): int32 =
+  ## The local id of a key, added to keys.log when it is new.
+  s.idFor(key)
+
+proc hashOf*(s: Store, id: int32): uint64 =
+  if id >= 0 and int(id) < s.hashes.len: s.hashes[id] else: 0
 
 proc slotOf*(s: Store, tsMs: int64): int64 = tsMs div 1000 div s.step
 
@@ -402,6 +450,17 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
   let lv = s.levels[li]
   let n = lv.spanSlots
   var cursors: seq[Cursor]
+  # A window of a span that is already sealed (a repair patch) is merged
+  # with the segment; the segment goes first, so the windows win per slot.
+  let old = levelDir(s.dir, li) / ("s-" & $span & ".rs")
+  if fileExists(old):
+    try:
+      var c = Cursor(t: openTable(old))
+      c.advance()
+      cursors.add c
+    except IOError:
+      inc s.writeErrors          # never replace a segment we cannot read
+      return false
   for p in windows:
     try:
       var c = Cursor(t: openTable(p))
@@ -465,6 +524,7 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
       outBlocks.add encodeBlock(has[b], vs)
     if not any: continue
     seg.addEntry(int(minId), zstdCompress(packEntry(outBlocks)))
+    seg.digest += seriesDigest(s.hashOf(int32(minId)), presenceBits(has[0]))
     if next:
       # last, min, max, avg over `ratio` slots; from raw values (one block)
       # or from the same aggregate of the level below (four blocks)
@@ -501,6 +561,7 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
         aggBlocks.add encodeBlock(pres, outV)
       if anyOut: nxt.addEntry(int(minId), packEntry(aggBlocks))
   for c in cursors.mitems: c.t.close()
+  if seg.digest == 0: seg.digest = 1          # 0 means "not recorded"
   if not seg.endTable("RSSE", s.bytesWritten): return false
   if next and not nxt.endTable("RSWE", s.bytesWritten): return false
   for p in windows: removeFile(p)
@@ -532,6 +593,19 @@ proc flush*(s: var Store) =
   s.window += s.windowSlots
   inc s.flushes
   s.maintain(s.window * s.step)
+
+proc writePatch*(s: var Store, level: int, first: int64, slots: int,
+                 entries: var seq[(int32, seq[bool], seq[float64])]): bool =
+  ## A window file of level `level` that starts at `first`: the repair path
+  ## puts the slots it filled there. It is sealed with the span by `maintain`.
+  if entries.len == 0: return true
+  entries.sort(proc (a, b: (int32, seq[bool], seq[float64])): int = cmp(a[0], b[0]))
+  let final = levelDir(s.dir, level) / ("w-" & $first & "-" & stamp() & ".rw")
+  var tw = beginTable(final, WinMagic, first, s.levels[level].step, slots)
+  if not tw.w.ok: return false
+  for (id, present, vals) in entries:
+    tw.addEntry(int(id), packEntry(@[encodeBlock(present, vals)]))
+  tw.endTable("RSWE", s.bytesWritten)
 
 proc close*(s: var Store) =
   if s.keysFd >= 0:

@@ -7,11 +7,14 @@
 ##   GET /v1/series                             one key per line, fields by tab
 ##   GET /v1/range?key=K&from=UNIX&to=UNIX[&level=N][&agg=last|min|max|avg]
 ##                                              "<unix seconds> <value>" lines
+##   GET /v1/repair/spans?level=0               } replica repair, see repair.nim
+##   GET /v1/repair/presence?level=0&span=S     }
+##   GET /v1/repair/fetch?level=0&span=S&keys=H,H,...
 ##
 ## The client must present a certificate from the CA given to the server.
 
 import std/[atomics, net, strutils, tables, uri]
-import tls, store
+import tls, store, repair
 
 type ServerArgs* = object
   dir*: string
@@ -78,6 +81,33 @@ proc handle(c: var TlsClient, a: ServerArgs) =
   var q = initTable[string, string]()
   for k, v in decodeQuery(u.query): q[k] = v
   case u.path
+  of "/v1/repair/spans", "/v1/repair/presence", "/v1/repair/fetch":
+    var level, span: int64
+    var keys: seq[uint64]
+    try:
+      level = parseBiggestInt(q.getOrDefault("level", "0"))
+      if level != 0: raise newException(ValueError, "")
+      if u.path != "/v1/repair/spans":
+        span = parseBiggestInt(q.getOrDefault("span", ""))
+      if u.path == "/v1/repair/fetch":
+        for h in q.getOrDefault("keys", "").split(','):
+          if h.len != 16: raise newException(ValueError, "")
+          keys.add fromHex[uint64](h)
+        if keys.len > FetchBatch: raise newException(ValueError, "")
+    except ValueError:
+      c.respond("400 Bad Request", "bad level, span or keys\n")
+      return
+    c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+    var w: ChunkWriter
+    let cp = addr c
+    let wp = addr w
+    let emit: EmitProc = proc (line: string) {.gcsafe.} = cp[].send(wp[], line & "\n")
+    case u.path
+    of "/v1/repair/spans": spanLines(a.dir, int(level), emit)
+    of "/v1/repair/presence": presenceLines(a.dir, int(level), span, emit)
+    else: fetchLines(a.dir, int(level), span, keys, emit)
+    c.flushChunk(w)
+    c.write("0\r\n\r\n")
   of "/healthz":
     c.respond("200 OK", "ok\n")
   of "/v1/series":
