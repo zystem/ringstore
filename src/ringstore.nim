@@ -7,12 +7,23 @@
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
 ##                  [--stats-every=60]
+##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
+##                  [--peer-server-name=ringstore] [--repair-every=300]
 ##   ringstore dump --data=DIR
 ##
 ## Stats lines go to stderr: one line of key=value every --stats-every seconds.
+##
+## Replica repair (repair.nim) runs when --peers or --peer-dns is given. It
+## needs --tls-ca, --tls-cert and --tls-key: the same mTLS identity serves our
+## read API and calls the peers, whose certificates must carry the name
+## --peer-server-name. --peer-dns is resolved before every pass (a headless
+## Service names every replica); our own address (--self-ip, else the
+## environment variable POD_IP) is left out. A pass asks every peer which
+## sealed spans differ from ours, every --repair-every seconds; then one span
+## is repaired per scrape round, when more than 3 s are left in the step.
 
-import std/[json, monotimes, os, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[http, prom, server, store, tls, codec]
+import std/[json, monotimes, nativesockets, os, sequtils, parseopt, posix, strutils, tables, times, uri]
+import ringstore/[http, prom, repair, server, store, tls, codec]
 
 var stopRequested {.global.} = false
 
@@ -42,6 +53,27 @@ proc listNodes(c: var HttpClient): seq[string] =
   for item in parseJson(body)["items"]:
     result.add item["metadata"]["name"].getStr
 
+proc splitHostPort(s: string): (string, int) =
+  let i = s.rfind(':')
+  if i <= 0: raise newException(ValueError, "HOST:PORT expected, got " & s)
+  (s[0 ..< i], parseInt(s[i + 1 .. ^1]))
+
+proc peerAddrs(opts: Table[string, string]): seq[(string, int)] =
+  ## Peers from --peers and from the A records of --peer-dns, without us.
+  let me = opts.getOrDefault("self-ip", getEnv("POD_IP"))
+  for p in opts.getOrDefault("peers", "").split(','):
+    if p.len > 0: result.add splitHostPort(p)
+  if "peer-dns" in opts:
+    let (name, port) = splitHostPort(opts["peer-dns"])
+    let ai = getAddrInfo(name, Port(port), AF_INET, SOCK_STREAM, IPPROTO_TCP)
+    var p = ai
+    while p != nil:
+      let a = getAddrString(p.ai_addr)
+      if (a, port) notin result: result.add (a, port)
+      p = p.ai_next
+    freeAddrInfo(ai)
+  result = result.filterIt(it[0] != me)
+
 proc run(opts: Table[string, string]) =
   let server = parseUri(opts["server"])
   var c = HttpClient(host: server.hostname,
@@ -63,6 +95,20 @@ proc run(opts: Table[string, string]) =
     createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]),
       caPem: readFile(opts["tls-ca"]), certPem: readFile(opts["tls-cert"]),
       keyPem: readFile(opts["tls-key"])))
+  let repairing = "peers" in opts or "peer-dns" in opts
+  let repairEvery = parseInt(opts.getOrDefault("repair-every", "300"))
+  var rs: RepairState
+  var lastPass = 0.0
+  var pc = HttpClient(serverName: opts.getOrDefault("peer-server-name", "ringstore"))
+  if repairing:
+    pc.tls = newTlsClient(readFile(opts["tls-ca"]), readFile(opts["tls-cert"]),
+                          readFile(opts["tls-key"]))
+  proc getter(host: string, port: int): Getter =
+    result = proc (path: string, onLine: LineProc): int =
+      pc.tls.close()               # the peer closes after each answer anyway
+      pc.host = host
+      pc.port = port
+      pc.get(path, "text/plain", onLine, maxLine = 256 * 1024)
   signal(SIGTERM, onSignal)
   signal(SIGINT, onSignal)
   let started = epochTime()
@@ -127,14 +173,42 @@ proc run(opts: Table[string, string]) =
         " flushes=", st.flushes, " sealed_spans=", st.sealedSpans,
         " deleted_segments=", st.deletedSegments, " bytes_written=", st.bytesWritten,
         " write_errors=", st.writeErrors,
+        " repair_passes=", rs.passes, " repair_queue=", rs.queue.len,
+        " repair_spans_checked=", rs.spansChecked, " repair_spans_repaired=", rs.spansRepaired,
+        " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
+        " repair_errors=", rs.errors,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
         " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes()
       lastStats = epochTime()
       cpuStart = cpu
       roundMsMax = 0
       flushMsMax = 0
-    # sleep to the next step boundary
+    # sleep to the next step boundary; repair first when there is time
     let next = (float(int64(epochTime()) div step + 1) * float(step))
+    if repairing and next - epochTime() > 3.0 and not stopRequested:
+      let now = epochTime()
+      if rs.queue.len == 0 and now - lastPass >= float(repairEvery):
+        lastPass = now
+        inc rs.passes
+        try:
+          for (h, p) in peerAddrs(opts):
+            try:
+              rs.plan(st, h & ":" & $p, getter(h, p), int64(now))
+            except CatchableError as e:
+              inc rs.errors
+              stderr.writeLine "repair: ", h, ":", p, ": ", e.msg
+        except CatchableError as e:
+          inc rs.errors
+          stderr.writeLine "repair: peers: ", e.msg
+      elif rs.queue.len > 0:
+        let (peer, span, d) = rs.queue[0]
+        rs.queue.delete(0)
+        try:
+          let (h, p) = splitHostPort(peer)
+          rs.work(st, peer, span, d, getter(h, p), int64(now))
+        except CatchableError as e:
+          inc rs.errors
+          stderr.writeLine "repair: ", peer, " span ", span, ": ", e.msg
     var left = next - epochTime()
     while left > 0 and not stopRequested:
       sleep(int(min(left, 0.5) * 1000))
