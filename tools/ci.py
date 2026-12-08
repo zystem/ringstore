@@ -10,8 +10,8 @@ JUnit XML files the tests write, read with an XML parser.
                    commit pinned in ringstore.nimble is fetched, with its
                    BearSSL submodule, into build/deps/nim-bearssl.
 
-Every tests/t_*.nim is built and run. A test program fails when it exits
-with a status other than 0, when its build/<name>.xml is missing or not
+Every tests/t_*.nim is built and run. A test program fails when it does not
+build, when it exits with a status other than 0, when its build/<name>.xml is missing or not
 well-formed, when it holds no test case, or when a case failed, had an
 error or was skipped. Exit status 0 only when every program passed.
 """
@@ -136,7 +136,11 @@ def main() -> int:
         exe = BUILD / name
         xml = BUILD / f"{name}.xml"
         xml.unlink(missing_ok=True)
-        run(common + [f"-o:{exe}", t], cwd=ROOT)
+        try:
+            run(common + [f"-o:{exe}", t], cwd=ROOT)
+        except subprocess.CalledProcessError:
+            failed[name] = ["build failed"]
+            continue
         print("+", exe, flush=True)
         try:
             status = subprocess.run([exe], cwd=ROOT, timeout=TEST_TIMEOUT).returncode

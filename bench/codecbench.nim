@@ -344,7 +344,7 @@ type Series = object
   vals: seq[float64]   # per slot; meaningful only where present
 
 proc loadExport(path: string): seq[tuple[metric: string, ts: seq[int64], vals: seq[float64]]] =
-  let p = startProcess("zstd", args = ["-dc", path], options = {poUsePath})
+  let p = startProcess("zstd", args = ["-dc", "--", path], options = {poUsePath})
   let s = p.outputStream
   var line = ""
   while s.readLine(line):

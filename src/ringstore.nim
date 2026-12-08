@@ -3,15 +3,22 @@
 ##
 ##   ringstore run  --server=https://HOST:PORT --server-name=NAME --ca=FILE
 ##                  [--cert=FILE --key=FILE] --data=DIR [--step=10]
-##                  [--window-slots=30] [--raw-retention=SECONDS (7 days)]
+##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
 ##                  [--stats-every=60]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
-##                  [--peer-server-name=ringstore] [--repair-every=300]
+##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##   ringstore dump --data=DIR
 ##
 ## Stats lines go to stderr: one line of key=value every --stats-every seconds.
+##
+## Owners of pods (owners.nim) are listed (pods as PartialObjectMetadata, 10
+## per page, the memory handed back to the system after) every 300 s, and at
+## most every 30 s while a scrape shows a pod with no owner known; they are
+## written with the windows and segments, and the read API stitches lanes
+## with them (lanes.nim). Listing pods needs the right to list pods in every
+## namespace.
 ##
 ## Replica repair (repair.nim) runs when --peers or --peer-dns is given. It
 ## needs --tls-ca, --tls-cert and --tls-key: the same mTLS identity serves our
@@ -19,11 +26,12 @@
 ## --peer-server-name. --peer-dns is resolved before every pass (a headless
 ## Service names every replica); our own address (--self-ip, else the
 ## environment variable POD_IP) is left out. A pass asks every peer which
-## sealed spans differ from ours, every --repair-every seconds; then one span
-## is repaired per scrape round, when more than 3 s are left in the step.
+## units (sealed spans and windows) differ from ours: in the round after each
+## window is flushed, and at least every --repair-every seconds. Queued units
+## are repaired, the newest first, while more than 3 s are left in the step.
 
 import std/[json, monotimes, nativesockets, os, sequtils, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[http, prom, repair, server, store, tls, codec]
+import ringstore/[http, owners, prom, repair, server, store, tls, codec]
 
 var stopRequested {.global.} = false
 
@@ -52,6 +60,34 @@ proc listNodes(c: var HttpClient): seq[string] =
   if status != 200: raise newException(HttpError, "list nodes: HTTP " & $status)
   for item in parseJson(body)["items"]:
     result.add item["metadata"]["name"].getStr
+
+const PodPage = 10   ## pods per page: a page as a JsonNode is the peak
+
+when defined(linux) and not defined(musl):
+  proc mallocTrim(pad: csize_t): cint {.importc: "malloc_trim", header: "<malloc.h>".}
+proc giveBack() =
+  ## The pages are freed, but glibc keeps the memory; hand it back.
+  when declared(mallocTrim): discard mallocTrim(0)
+
+proc listPods(c: var HttpClient, each: proc (ns, pod: string, o: Owner)) =
+  ## Every pod's metadata, page by page, so a page is all that is in memory.
+  var cont = ""
+  while true:
+    var body = ""
+    let collect = proc (line: openArray[char]) =
+      for ch in line: body.add ch
+      body.add '\n'
+    let status = c.get("/api/v1/pods?limit=" & $PodPage &
+      (if cont.len > 0: "&continue=" & encodeUrl(cont) else: ""),
+      "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1",
+      collect, maxLine = 1 shl 20)
+    if status != 200: raise newException(HttpError, "list pods: HTTP " & $status)
+    let j = parseJson(body)
+    for item in j{"items"}.getElems:
+      let md = item{"metadata"}
+      each(md{"namespace"}.getStr, md{"name"}.getStr, ownerOf(md))
+    cont = j{"metadata", "continue"}.getStr
+    if cont.len == 0: break
 
 proc splitHostPort(s: string): (string, int) =
   let i = s.rfind(':')
@@ -85,7 +121,7 @@ proc run(opts: Table[string, string]) =
   let step = parseInt(opts.getOrDefault("step", "10"))
   let statsEvery = parseInt(opts.getOrDefault("stats-every", "60"))
   let duration = parseInt(opts.getOrDefault("duration", "0"))
-  var st = newStore(opts["data"], parseInt(opts.getOrDefault("window-slots", "30")),
+  var st = newStore(opts["data"], parseInt(opts.getOrDefault("window-slots", "6")),
                     defaultLevels(step,
                       parseInt(opts.getOrDefault("raw-retention", $(7 * 86400))),
                       parseInt(opts.getOrDefault("retention", $(30 * 86400)))))
@@ -95,19 +131,29 @@ proc run(opts: Table[string, string]) =
     createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]),
       caPem: readFile(opts["tls-ca"]), certPem: readFile(opts["tls-cert"]),
       keyPem: readFile(opts["tls-key"])))
+  var podsAt = 0.0
+  var needPods = true
+  var listed: seq[(string, string, Owner)]
+  let recordOwner = proc (ns, pod: string, o: Owner) = listed.add (ns, pod, o)
+  var flushedSince = false           # a window was flushed: plan a pass
   let repairing = "peers" in opts or "peer-dns" in opts
-  let repairEvery = parseInt(opts.getOrDefault("repair-every", "300"))
+  let repairEvery = parseInt(opts.getOrDefault("repair-every", "60"))
   var rs: RepairState
   var lastPass = 0.0
   var pc = HttpClient(serverName: opts.getOrDefault("peer-server-name", "ringstore"))
   if repairing:
     pc.tls = newTlsClient(readFile(opts["tls-ca"]), readFile(opts["tls-cert"]),
                           readFile(opts["tls-key"]))
+  var repairDeadline = 0.0         # a peer request ends before this time
   proc getter(host: string, port: int): Getter =
     result = proc (path: string, onLine: LineProc): int =
       pc.tls.close()               # the peer closes after each answer anyway
       pc.host = host
       pc.port = port
+      # a peer that hangs must not cost us a scrape round
+      let left = repairDeadline - epochTime()
+      if left < 0.5: raise newException(HttpError, "no time left in this step")
+      pc.timeoutMs = int(left * 1000)
       pc.get(path, "text/plain", onLine, maxLine = 256 * 1024)
   signal(SIGTERM, onSignal)
   signal(SIGINT, onSignal)
@@ -138,6 +184,8 @@ proc run(opts: Table[string, string]) =
       # can be older than one step, and a slot holds the latest value known
       st.add(key, roundSlot, s.value)
       inc samples
+      if s.kind == kPodCpu and not needPods and not st.knowsOwner(s.namespace, s.pod):
+        needPods = true
   while not stopRequested:
     let now = epochTime()
     if duration > 0 and now - started >= float(duration): break
@@ -145,11 +193,24 @@ proc run(opts: Table[string, string]) =
       if nodes.len == 0 or now - nodesAt > 300:
         nodes = listNodes(c)
         nodesAt = now
+      if now - podsAt >= 300 or (needPods and now - podsAt >= 30):
+        podsAt = now
+        needPods = false
+        listed.setLen 0
+        try:
+          listPods(c, recordOwner)
+          st.setOwners(listed)
+        except CatchableError as e:
+          inc errors
+          stderr.writeLine "error: ", e.msg
+        listed = @[]
+        giveBack()
       let t0 = getMonoTime()
       roundSlot = int64(epochTime()) div step
       while st.window > 0 and roundSlot >= st.window + st.windowSlots:
         let t1 = getMonoTime()
         st.flush()
+        flushedSince = true
         flushMsMax = max(flushMsMax, int((getMonoTime() - t1).inMilliseconds))
       for n in nodes:
         node = n
@@ -174,9 +235,9 @@ proc run(opts: Table[string, string]) =
         " deleted_segments=", st.deletedSegments, " bytes_written=", st.bytesWritten,
         " write_errors=", st.writeErrors,
         " repair_passes=", rs.passes, " repair_queue=", rs.queue.len,
-        " repair_spans_checked=", rs.spansChecked, " repair_spans_repaired=", rs.spansRepaired,
+        " repair_units_checked=", rs.unitsChecked, " repair_units_repaired=", rs.unitsRepaired,
         " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
-        " repair_errors=", rs.errors,
+        " repair_owners_added=", rs.ownersAdded, " repair_errors=", rs.errors,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
         " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes()
       lastStats = epochTime()
@@ -187,7 +248,9 @@ proc run(opts: Table[string, string]) =
     let next = (float(int64(epochTime()) div step + 1) * float(step))
     if repairing and next - epochTime() > 3.0 and not stopRequested:
       let now = epochTime()
-      if rs.queue.len == 0 and now - lastPass >= float(repairEvery):
+      repairDeadline = next - 1.0
+      if flushedSince or now - lastPass >= float(repairEvery):
+        flushedSince = false
         lastPass = now
         inc rs.passes
         try:
@@ -200,15 +263,15 @@ proc run(opts: Table[string, string]) =
         except CatchableError as e:
           inc rs.errors
           stderr.writeLine "repair: peers: ", e.msg
-      elif rs.queue.len > 0:
-        let (peer, span, d) = rs.queue[0]
+      while rs.queue.len > 0 and next - epochTime() > 3.0 and not stopRequested:
+        let u = rs.queue[0]
         rs.queue.delete(0)
         try:
-          let (h, p) = splitHostPort(peer)
-          rs.work(st, peer, span, d, getter(h, p), int64(now))
+          let (h, p) = splitHostPort(u.peer)
+          rs.work(st, u, getter(h, p), int64(epochTime()))
         except CatchableError as e:
           inc rs.errors
-          stderr.writeLine "repair: ", peer, " span ", span, ": ", e.msg
+          stderr.writeLine "repair: ", u.peer, " ", u.first, "+", u.slots, ": ", e.msg
     var left = next - epochTime()
     while left > 0 and not stopRequested:
       sleep(int(min(left, 0.5) * 1000))
@@ -236,6 +299,7 @@ proc dump(opts: Table[string, string]) =
       if kind == 'w': inc windows else: inc segments
       var t = openTable(path)
       for e in t.entries:
+        if e.id == OwnersId: continue
         t.readEntry(e, payload)
         decodeEntry(t, payload, blocks)
         inc entries

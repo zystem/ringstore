@@ -19,6 +19,7 @@ type
     pos, len: int
     requests*: int
     connects*: int
+    timeoutMs*: int     ## connect, send and receive timeout; 0 = 10 s
 
 proc fill(c: var HttpClient) =
   c.len = c.tls.read(c.buf)
@@ -42,7 +43,8 @@ proc readLineRaw(c: var HttpClient, line: var string) =
 
 proc ensureOpen(c: var HttpClient) =
   if not c.tls.open:
-    c.tls.connect(c.host, c.port, c.serverName)
+    c.tls.connect(c.host, c.port, c.serverName,
+                  if c.timeoutMs > 0: c.timeoutMs else: 10_000)
     c.pos = 0
     c.len = 0
     inc c.connects

@@ -4,67 +4,85 @@ Kind: explanation, with the wire format as a reference at the end.
 
 Every replica scrapes the kubelets on its own. When a replica misses
 scrapes (a restart, a slow round, a node it could not reach), it fills the
-gaps from another replica. It only fills **empty** slots: a value it has
+gaps from another replica. It does the same for the owners of pods (see
+[lanes.md](lanes.md)). It only fills what is **empty**: a value it has
 stays, even when the peer has a different value for that slot (the
 replicas scrape at slightly different moments, so their values differ).
 No replica is the source of truth, so no replica is a single point of failure.
 
 ## How it works
 
-- **Names.** Local ids differ between replicas (each one numbers keys in
-  the order it first sees them). On the wire a series is named by the
-  FNV-1a 64 hash of its key.
-- **Digest.** When a span is sealed, its segment gets a *presence digest*
-  in its header. For each series a hash is made of the key hash and the bits
-  of the filled slots, and the digest is the sum of these hashes. The values
-  do not count, and neither does the order of the series. Two replicas with
-  the same slots filled have the same digest.
-- **A pass** (every `--repair-every` seconds, 300 by default) asks each
-  peer for the digests of its sealed spans. A span is put in the queue when
-  all of these hold:
-  - it is sealed here, and not past retention;
-  - its digest differs from ours, or we have no segment for it;
-  - this pair of digests was not already looked at.
-- **One span per scrape round**, and only when more than 3 s of the step
-  are left:
-  1. fetch the peer's presence bits for that span;
-  2. pick the series where the peer has a slot that we lack;
-  3. fetch their entries, 100 series per request;
-  4. write the slots we lacked as a *patch* window file of that span.
-- **Sealing again.** `maintain` merges the old segment and the patches into
-  a new segment. The old segment is read first, and the patch slots are
-  exactly the empty ones, so nothing already there is replaced. Sealing also
-  writes the aggregates one level up again; when the span above is sealed
-  already, it is sealed again too. A segment that cannot be read is never
-  replaced: the patch waits and `write_errors` grows.
-- Repeated passes converge: A takes what B has and A lacks, B takes what A
-  has and B lacks. After that both have the same slots and the same digests,
-  and a pass queues nothing.
+- **Units.** Repair works on units. A unit is a range of level-0 slots
+  that one file covers:
+  - a sealed span (720 slots, 2 h by default);
+  - or a window of the open span (`--window-slots`, 6 slots = 1 min by
+    default).
 
-Only level 0 is repaired; the 30 s level follows from it. A span is
-repaired once it is sealed on both sides: at the earliest 2 h after its
-start with the default levels. Gaps in the open span are not filled until
-then.
+  The patches written into a unit belong to it.
+- **Names.** Local ids differ between replicas. On the wire a series is
+  named by the FNV-1a 64 hash of its key.
+- **Digest.** Every window file and sealed segment records a *presence
+  digest* in its header. For each series a hash is made of the key hash and
+  the bits of its filled slots, and the digest is the sum of these hashes
+  plus a hash of the file's owner table. Values do not count, and neither
+  does order. Replicas with the same slots and owners have the same digest.
+  When a range is more than one file (a window and its patch, or another
+  window size on the peer), its digest is computed by merging the files.
+- **When.** A pass asks each peer for its units. It runs in the scrape
+  round right after each window is flushed (so once a minute), and at
+  least every `--repair-every` seconds. A unit is queued when all of these
+  hold:
+  - we have flushed that range already;
+  - it is not past retention;
+  - its digest differs from ours over the same range;
+  - this pair of digests was not already looked at.
+- **What.** Queued units are repaired newest first, as many per round as
+  fit while more than 3 s of the step are left. For each unit:
+  1. fetch the peer's presence bits and owner records;
+  2. pick the series where the peer has a slot that we lack;
+  3. fetch those series, 100 per request;
+  4. write the slots and the owners we lacked as a *patch* window file of
+     that range.
+- **Merging.** A patch of a window stays until its span is sealed, and then
+  it is merged like any window. A patch of a sealed span makes `maintain`
+  seal the span again, from the old segment and the patch. The old segment
+  is read first, and the patch holds only slots that were empty, so nothing
+  is replaced. Sealing also writes the aggregates and the owners one level
+  up again. A segment that cannot be read is never replaced: the patch
+  waits and `write_errors` grows.
+- **Convergence.** Repeated passes converge: A takes what B has and A lacks,
+  B takes what A has and B lacks. After that the digests match and a pass
+  queues nothing.
+
+**Delay.** A gap waits at most one window until its window is flushed, then
+one scrape round (10 s) for the pass, plus the time the peer needs to flush
+the same window. With the defaults that is up to about 1 min 20 s. The
+delay measured on the home cluster is under [What was run](#what-was-run).
+
+Only level 0 is repaired. The 30 s level follows from it when a span is
+sealed.
 
 ## Settings (`ringstore run`)
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `--window-slots=N` | 6 (1 min) | slots per window file; the unit of repair in the open span |
 | `--peers=HOST:PORT,...` | none | fixed peers |
 | `--peer-dns=NAME:PORT` | none | a name whose A records are the peers (a headless Service); resolved at every pass |
 | `--self-ip=IP` | `$POD_IP` | our own address, left out of the peers |
 | `--peer-server-name=NAME` | `ringstore` | the name the peers' certificates must carry |
-| `--repair-every=SECONDS` | 300 | time between passes |
+| `--repair-every=SECONDS` | 60 | the longest time between passes |
 
 Repair is on when `--peers` or `--peer-dns` is given. It needs `--tls-ca`,
 `--tls-cert` and `--tls-key`: the same mTLS identity serves the read API and
 calls the peers. The certificate must allow both server and client use
 (`extendedKeyUsage=serverAuth,clientAuth`). A change of these flags needs a
-restart.
+restart. Replicas with different `--window-slots` still repair each other,
+but every pass then computes digests by merging files, which costs more CPU.
 
 Counters in the stats line: `repair_passes`, `repair_queue`,
-`repair_spans_checked`, `repair_spans_repaired`, `repair_slots_filled`,
-`repair_series_added`, `repair_errors`.
+`repair_units_checked`, `repair_units_repaired`, `repair_slots_filled`,
+`repair_series_added`, `repair_owners_added`, `repair_errors`.
 
 ## Wire format
 
@@ -74,33 +92,75 @@ lower-case hex.
 
 | Request | Answer lines |
 |---|---|
-| `/v1/repair/spans?level=0` | `<first slot> <digest>` per sealed segment |
-| `/v1/repair/presence?level=0&span=S` | `<key hash> <bits>` per series; slot i is bit i mod 8 of byte i div 8 |
-| `/v1/repair/fetch?level=0&span=S&keys=H,H,...` | `<key hash> <entry> <key>`: the segment entry as stored (zstd), then the key with its fields separated by tabs |
+| `/v1/repair/units?level=0` | `<first slot> <slots> <digest>` per unit |
+| `/v1/repair/presence?level=0&first=F&slots=N` | `<key hash> <bits>` per series (slot i is bit i mod 8 of byte i div 8), then `owner <namespace> <pod> <kind> <name>` per owner record |
+| `/v1/repair/fetch?level=0&first=F&slots=N&keys=H,H,...` | `<key hash> <entry> <key>`: the series over the range (one block, zstd), then the key with its fields separated by tabs |
 
-- A level other than 0, a bad span, a key hash that is not 16 hex
-  characters, or more than 100 keys: `400`.
-- A digest of 0 means "not recorded". Segments sealed before the digest
-  existed have 0, and they are always compared slot by slot.
+- A level other than 0, `slots` outside 1–1024, a key hash that is not 16
+  hex characters, or more than 100 keys: `400`.
+- A digest of 0 means "nothing there".
 - The repairing side checks that every fetched key hashes to the hash given
-  with it, and that every entry holds exactly one level-0 span. Otherwise it
-  stops the span with an error. Patches written before the error stay, and
-  they hold only slots that were empty.
+  with it, and that every entry covers exactly the range. Otherwise it stops
+  the unit with an error. Patches written before the error stay, and they
+  hold only what was empty.
 
-## What was run (2026-12-08)
+## What was run
 
-- Run: `tests/t_repair.nim`, 8 cases, all passed (`build/t_repair.xml`):
-  - digests that do not depend on ids or values;
-  - A filled from B with every own value kept;
-  - a whole missing span, and a series A never had;
-  - level-1 aggregates rebuilt after a repair;
-  - both sides converging, after which a pass queues nothing;
-  - a span not asked for again while its digests stay the same;
-  - a forged key refused;
-  - a broken segment never replaced;
-  - retention and the open span not queued;
-  - the same repair over mTLS through the read server, including the `400`
-    answers.
-- Not run: two replicas in the cluster or in Pods, `--peer-dns` against a
-  headless Service, the repair step inside the 8 MiB / 100 mCPU limits,
-  5 000 series, and a replica that starts empty and pulls a week of spans.
+**Tests (2026-12-09).** `tests/t_repair.nim`, 11 cases, all passed through
+`tools/ci.py`. The cases cover:
+
+- digests that do not depend on ids or values;
+- a window file's recorded digest equal to the merged one;
+- A filled from B, sealed spans and windows of the open span, with every
+  own value kept;
+- a whole missing span, and a series A never had;
+- level-1 aggregates rebuilt after a repair;
+- owners carried with the units, up to level 1, and the same lanes on both
+  replicas;
+- both sides converging, after which a pass queues nothing;
+- replicas with different `--window-slots` converging;
+- a unit not asked for again while its digests stay the same;
+- a forged key refused;
+- a broken segment never replaced;
+- units past retention, and units not flushed here, not queued;
+- the same repair over mTLS, including the `400` answers.
+
+**Two replicas on the home cluster (2026-12-09).**
+
+- Setup:
+  - two processes on the developer machine, each scraping the 6 nodes
+    itself and repairing the other over mTLS through `--peers`;
+  - replica A ran under `MemoryMax=8M` and `CPUQuota=10%`
+    (`tools/measure.py`), with `--window-slots=6`;
+  - A was stopped with `SIGSTOP` from 150 s to 240 s, so it missed 9
+    scrape rounds;
+  - the run lasted 480 s.
+- Results:
+
+  | What | Result |
+  |---|---|
+  | A's repair after it woke | 2 units at +19 s, the third (the window A woke in, flushed at the next minute) at +69 s |
+  | slots filled in A | 4 086 = 9 rounds × 454 series |
+  | slots B has and A lacks, after the run | 0 of 22 246; and 0 the other way |
+  | owners | 94 on each replica, equal; node views of `pmem` equal on all 6 nodes |
+  | A: anonymous memory max, cgroup peak | 1.09 MiB, 3.4 MiB; no OOM |
+  | A: CPU average, throttled periods | 0.49 m, 1 |
+
+- What this run found:
+  - While A was stopped, B's requests to A waited for the 10 s socket
+    timeout, which can cost B a scrape round. Requests to peers now end
+    1 s before the next step (the timeout is per socket operation). A second
+    run of 330 s, with A stopped from 100 s to 190 s, checked the fix:
+    - B kept every one of its scrape rounds while A was stopped (450–454
+      series in every slot; the 4 missing in 3 slots are pods that were
+      replaced);
+    - B logged one repair error and no late samples;
+    - A was filled again, 4 078 slots and 95 owners: 0 slots that B has and
+      A lacks, owners equal, node views equal.
+  - After 90 s stopped, A's keep-alive connection to the API server had
+    been closed, and A counted one scrape error before it reconnected.
+    `tools/measure.py` therefore marked `no_scrape_errors` as failed. This
+    comes from stopping the process, not from repair.
+
+**Not run:** replicas in Pods, `--peer-dns` against a headless Service,
+5 000 series, a replica that starts empty and pulls a week of units.

@@ -7,14 +7,17 @@
 ##   GET /v1/series                             one key per line, fields by tab
 ##   GET /v1/range?key=K&from=UNIX&to=UNIX[&level=N][&agg=last|min|max|avg]
 ##                                              "<unix seconds> <value>" lines
-##   GET /v1/repair/spans?level=0               } replica repair, see repair.nim
-##   GET /v1/repair/presence?level=0&span=S     }
-##   GET /v1/repair/fetch?level=0&span=S&keys=H,H,...
+##   GET /v1/workload?namespace=NS&kind=K&name=N&metric=M   } lanes, see lanes.nim
+##   GET /v1/node?node=NODE&metric=M                         }
+##       [&container=C][&from=UNIX&to=UNIX][&level=N][&agg=A][&grace=600]
+##   GET /v1/repair/units?level=0                         } replica repair,
+##   GET /v1/repair/presence?level=0&first=F&slots=N      } see repair.nim
+##   GET /v1/repair/fetch?level=0&first=F&slots=N&keys=H,H,...
 ##
 ## The client must present a certificate from the CA given to the server.
 
 import std/[atomics, net, strutils, tables, uri]
-import tls, store, repair
+import tls, store, repair, lanes
 
 type ServerArgs* = object
   dir*: string
@@ -81,21 +84,24 @@ proc handle(c: var TlsClient, a: ServerArgs) =
   var q = initTable[string, string]()
   for k, v in decodeQuery(u.query): q[k] = v
   case u.path
-  of "/v1/repair/spans", "/v1/repair/presence", "/v1/repair/fetch":
-    var level, span: int64
+  of "/v1/repair/units", "/v1/repair/presence", "/v1/repair/fetch":
+    var level, first: int64
+    var slots: int
     var keys: seq[uint64]
     try:
       level = parseBiggestInt(q.getOrDefault("level", "0"))
       if level != 0: raise newException(ValueError, "")
-      if u.path != "/v1/repair/spans":
-        span = parseBiggestInt(q.getOrDefault("span", ""))
+      if u.path != "/v1/repair/units":
+        first = parseBiggestInt(q.getOrDefault("first", ""))
+        slots = parseInt(q.getOrDefault("slots", ""))
+        if slots < 1 or slots > 1024: raise newException(ValueError, "")
       if u.path == "/v1/repair/fetch":
         for h in q.getOrDefault("keys", "").split(','):
           if h.len != 16: raise newException(ValueError, "")
           keys.add fromHex[uint64](h)
         if keys.len > FetchBatch: raise newException(ValueError, "")
     except ValueError:
-      c.respond("400 Bad Request", "bad level, span or keys\n")
+      c.respond("400 Bad Request", "bad level, first, slots or keys\n")
       return
     c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
     var w: ChunkWriter
@@ -103,9 +109,40 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     let wp = addr w
     let emit: EmitProc = proc (line: string) {.gcsafe.} = cp[].send(wp[], line & "\n")
     case u.path
-    of "/v1/repair/spans": spanLines(a.dir, int(level), emit)
-    of "/v1/repair/presence": presenceLines(a.dir, int(level), span, emit)
-    else: fetchLines(a.dir, int(level), span, keys, emit)
+    of "/v1/repair/units": unitLines(a.dir, int(level), emit)
+    of "/v1/repair/presence": presenceLines(a.dir, int(level), first, slots, emit)
+    else: fetchLines(a.dir, int(level), first, slots, keys, emit)
+    c.flushChunk(w)
+    c.write("0\r\n\r\n")
+  of "/v1/workload", "/v1/node":
+    var lq: LaneQuery
+    try:
+      lq = LaneQuery(metric: q.getOrDefault("metric", ""),
+                     container: q.getOrDefault("container", ""),
+                     level: parseInt(q.getOrDefault("level", "0")),
+                     agg: find(AggNames, q.getOrDefault("agg", "last")),
+                     fromS: parseBiggestInt(q.getOrDefault("from", "0")),
+                     toS: parseBiggestInt(q.getOrDefault("to", $high(int64))),
+                     grace: parseBiggestInt(q.getOrDefault("grace", "600")))
+      if lq.level < 0 or lq.level > 9 or lq.agg < 0 or lq.grace < 0 or
+          lq.metric notin Metrics: raise newException(ValueError, "")
+      if u.path == "/v1/workload":
+        if lq.metric in NodeMetrics: raise newException(ValueError, "")
+        for f in ["namespace", "kind", "name"]:
+          if q.getOrDefault(f, "").len == 0: raise newException(ValueError, "")
+      elif q.getOrDefault("node", "").len == 0: raise newException(ValueError, "")
+    except ValueError:
+      c.respond("400 Bad Request", "bad or missing parameter\n")
+      return
+    c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+    var w: ChunkWriter
+    let cp = addr c
+    let wp = addr w
+    let emit: LineEmit = proc (line: string) {.gcsafe.} = cp[].send(wp[], line & "\n")
+    if u.path == "/v1/workload":
+      workloadLines(a.dir, q["namespace"], q["kind"], q["name"], lq, emit)
+    else:
+      nodeLines(a.dir, q["node"], lq, emit)
     c.flushChunk(w)
     c.write("0\r\n\r\n")
   of "/healthz":
@@ -131,9 +168,8 @@ proc handle(c: var TlsClient, a: ServerArgs) =
       return
     c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
     var w: ChunkWriter
-    for (t, val) in history(a.dir, key, level, agg):
-      if t >= fromS and t <= toS:
-        c.send(w, $t & " " & $val & "\n")
+    for (t, val) in history(a.dir, key, level, agg, fromS, toS):
+      c.send(w, $t & " " & $val & "\n")
     c.flushChunk(w)
     c.write("0\r\n\r\n")
   else:
