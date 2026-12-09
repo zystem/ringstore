@@ -3,7 +3,8 @@
 ## and renamed into place), so it shares no memory with the scraping loop.
 ## One connection at a time; HTTP/1.1, one request per connection.
 ##
-##   GET /healthz                               ok
+##   GET /healthz                               ok (the process is up)
+##   GET /readyz                                200 when ready, else 503 and why (ready.nim)
 ##   GET /v1/series                             one key per line, fields by tab:
 ##                                              the series kept on level 0
 ##   GET /v1/range?key=K&from=UNIX&to=UNIX[&level=N][&agg=last|min|max|avg]
@@ -18,7 +19,7 @@
 ## The client must present a certificate from the CA given to the server.
 
 import std/[atomics, net, strutils, tables, uri]
-import tls, store, repair, lanes
+import tls, store, repair, lanes, ready
 
 type ServerArgs* = object
   dir*: string
@@ -26,6 +27,7 @@ type ServerArgs* = object
   port*: int          ## 0 = a free port chosen by the kernel
 
 var boundPort*: Atomic[int]     ## the port in use, once listening (tests read it)
+var readyState*: Atomic[int]    ## a NotReady value, set by the scraping loop (0 = ready)
 var served*: Atomic[int]        ## requests answered
 var refused*: Atomic[int]       ## connections dropped (handshake, no client cert, bad request)
 
@@ -148,6 +150,10 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     c.write("0\r\n\r\n")
   of "/healthz":
     c.respond("200 OK", "ok\n")
+  of "/readyz":
+    let n = NotReady(readyState.load)
+    if n == nrReady: c.respond("200 OK", n.text & "\n")
+    else: c.respond("503 Service Unavailable", n.text & "\n")
   of "/v1/series":
     c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
     var w: ChunkWriter

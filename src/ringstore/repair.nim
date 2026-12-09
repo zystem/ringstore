@@ -259,6 +259,11 @@ proc digestOrQuarantine(s: var Store, first: int64, slots: int): uint64 =
       s.quarantine(e.file)
   s.localDigest(first, slots)
 
+proc recentQueued*(r: RepairState, nowSeconds, windowSeconds: int64, step: int): int =
+  ## Queued units that end within the last `windowSeconds` (see ready.nim).
+  for u in r.queue:
+    if (u.first + u.slots) * step > nowSeconds - windowSeconds: inc result
+
 proc plan*(r: var RepairState, s: var Store, peer: string, get: Getter, nowSeconds: int64) =
   ## Step 1 against one peer: queues the units worth a look, newest first.
   let (oldest, _) = s.keptSpans(0, nowSeconds)

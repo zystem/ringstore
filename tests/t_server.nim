@@ -4,7 +4,7 @@
 ## temporary directory (testpki.nim). Results: build/t_server.xml (JUnit).
 
 import std/[atomics, os, streams, unittest, uri]
-import ringstore/[http, server, store, tls]
+import ringstore/[http, ready, server, store, tls]
 import testpki
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_server.xml", fmWrite))
@@ -110,6 +110,17 @@ suite "server":
                  "/v1/node?node=n1&metric=ccpu&grace=-1"]:
       var c = client("ca.pem", "node.pem", "node.key")
       check c.fetch(path)[0] == 400
+
+  test "readyz is 200 when ready, else 503 with the reason; healthz stays 200":
+    for n in [nrCatchingUp, nrNoRound, nrStale]:
+      readyState.store(int(n))
+      var c = client("ca.pem", "node.pem", "node.key")
+      check c.fetch("/readyz") == (503, @[n.text])
+      var c2 = client("ca.pem", "node.pem", "node.key")
+      check c2.fetch("/healthz") == (200, @["ok"])
+    readyState.store(int(nrReady))
+    var c = client("ca.pem", "node.pem", "node.key")
+    check c.fetch("/readyz") == (200, @["ready"])
 
   test "unknown path and missing key":
     var c = client("ca.pem", "node.pem", "node.key")
