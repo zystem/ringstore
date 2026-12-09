@@ -128,6 +128,23 @@ suite "server":
     var c2 = client("ca.pem", "node.pem", "node.key")
     check c2.fetch("/v1/range")[0] == 400
 
+suite "bind address":
+  test "a server bound to 127.0.0.2 answers there and not on 127.0.0.1":
+    boundPort.store(0)
+    var th2: Thread[ServerArgs]
+    createThread(th2, serve, ServerArgs(dir: dataDir, caPem: pem("ca.pem"),
+                                        certPem: pem("node.pem"), keyPem: pem("node.key"),
+                                        port: 0, bindAddr: "127.0.0.2"))
+    while boundPort.load == 0: sleep(10)
+    let p2 = boundPort.load
+    var ok = client("ca.pem", "node.pem", "node.key")
+    ok.host = "127.0.0.2"; ok.port = p2
+    check ok.fetch("/healthz") == (200, @["ok"])
+    var other = client("ca.pem", "node.pem", "node.key")
+    other.port = p2
+    expect(CatchableError):
+      discard other.fetch("/healthz")
+
 junit.close()
 removeDir(pki)
 quit(if programResult == 0: 0 else: 1)
