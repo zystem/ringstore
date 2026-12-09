@@ -1,7 +1,7 @@
 ## Owners of pods: which workload a pod belonged to. A pod that is gone is no
 ## longer in the API, so its owner is kept with the data: every window file
 ## and sealed segment has an owner table of the pods it holds series of (see
-## store.nim, entry id OwnersId). Replica repair carries the tables like the
+## store.nim, the owner section). Replica repair carries the tables like the
 ## slots, and they are deleted with the data that needs them.
 ##
 ## kind is the workload: Deployment (from a ReplicaSet whose name ends with

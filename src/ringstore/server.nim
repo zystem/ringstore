@@ -4,7 +4,8 @@
 ## One connection at a time; HTTP/1.1, one request per connection.
 ##
 ##   GET /healthz                               ok
-##   GET /v1/series                             one key per line, fields by tab
+##   GET /v1/series                             one key per line, fields by tab:
+##                                              the series kept on level 0
 ##   GET /v1/range?key=K&from=UNIX&to=UNIX[&level=N][&agg=last|min|max|avg]
 ##                                              "<unix seconds> <value>" lines
 ##   GET /v1/workload?namespace=NS&kind=K&name=N&metric=M   } lanes, see lanes.nim
@@ -150,7 +151,7 @@ proc handle(c: var TlsClient, a: ServerArgs) =
   of "/v1/series":
     c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
     var w: ChunkWriter
-    for id, key in keyNames(a.dir):
+    for key in seriesKeys(a.dir, 0):
       c.send(w, key.replace('\x1f', '\t') & "\n")
     c.flushChunk(w)
     c.write("0\r\n\r\n")

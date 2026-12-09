@@ -12,31 +12,57 @@
 ## from the page cache and renamed, so our own writes do not fill the memory
 ## cgroup.
 ##
+## Every file describes itself (format 2): it holds the keys of its series
+## and the owners of their pods, so it can be read, merged and copied with
+## nothing else. Series are named by the FNV-1a 64 hash of their key, the
+## same on every replica. There is no store-wide key log and no local id.
+##
 ## Files:
-##   keys.log                      u32 id, u16 length, key — append only
 ##   l<N>/w-<first>-<stamp>.rw     window file (entries not compressed)
 ##   l<N>/s-<first>.rs             sealed segment (entries zstd-compressed)
-## Window and segment files: 32-byte header (magic, first slot, step, slots
-## per block, u64 presence digest: segments only, 0 = not recorded), entries, index of count × (u32 id, u32 offset, u32 length)
-## sorted by id, 16-byte footer (u64 index offset, u32 count, tag). An entry
-## is u8 block count, then per block u32 length and an inner codec block
-## (level 0: one block; other levels: last, min, max, avg). Little endian.
-## The entry with id OwnersId (the last one) is the owner table of the pods
-## the file holds series of (owners.nim); in a segment it is u32 length and
-## the table compressed with zstd. The presence digest of a file covers its
-## series and its owner table; window files have one too.
+##   *.bad                         a file that failed its checksums, moved
+##                                 aside (see `quarantine`); never read
+##
+## Layout of a window or segment file, little endian:
+##   header  32 B   magic (RSWIN002 / RSSEG002), i64 first slot, u32 step,
+##                  u32 slots, u64 presence digest
+##   entries        one per series: u8 block count, then per block u32
+##                  length and a codec block (level 0: one block; other
+##                  levels: last, min, max, avg); zstd in a segment
+##   index          count × 24 B: u64 key hash, u32 entry offset, u32 entry
+##                  length, u32 CRC32C of the entry, u32 key offset in the
+##                  key section; sorted by key hash, no hash twice
+##   keys           per index entry, in index order: u16 length, key
+##   owners         the owner table of the pods the file holds series of
+##                  (owners.nim), not compressed
+##   footer  56 B   u64 index offset, u32 count, u64 key offset, u32 key
+##                  length, u64 owner offset, u32 owner length, u32 CRC32C
+##                  of the index, of the keys and of the owners, u32 CRC32C
+##                  of the header and the footer before it, 4 B tag
+##
+## Checks: opening a file checks the structure and the header CRC; every
+## entry read checks its CRC; every key read checks that it hashes to its
+## index hash; `verifyTable` checks everything. A file that fails is
+## *corrupt*: it is moved aside as `<name>.bad` and its range is empty, so
+## replica repair fills it from a peer. A file that cannot be read (an I/O
+## error) is not corrupt and is never replaced.
+##
+## The presence digest of a file covers its series and its owner table
+## (seriesDigest, ownersDigest); replicas with the same slots and owners
+## have the same digest whatever their values.
 
-import std/[algorithm, hashes, math, os, posix, strutils, tables, times]
+import std/[algorithm, math, os, posix, sets, strutils, tables, times]
 import codec, owners
 
 const
-  WinMagic = "RSWIN001"
-  SegMagic = "RSSEG001"
+  WinMagic = "RSWIN002"
+  SegMagic = "RSSEG002"
+  OldMagics = ["RSWIN001", "RSSEG001"]
   HdrLen = 32
-  FtrLen = 16
-  IdxLen = 12
+  FtrLen = 56
+  IdxLen = 24
   AggNames* = ["last", "min", "max", "avg"]
-  OwnersId* = 0xFFFFFFFE'u32    ## entry id of the owner table
+  ScrubBudget* = 4 shl 20       ## bytes checked by `scrub` per flush
 
 type
   LevelSpec* = object
@@ -46,17 +72,23 @@ type
     windowSlots*: int
     levels*: seq[LevelSpec]
     window*: int64              ## first level-0 slot of the head window (0 = not started)
-    ids: Table[Hash, int32]     ## hash of the key -> id; keys stay on disk
-    hashes: seq[uint64]         ## id -> keyHash, the same on every replica
-    pods: seq[string]           ## pod index -> "namespace \x1f pod"
-    podIdx: Table[Hash, int32]
-    seriesPod: seq[int32]       ## id -> pod index, -1 for a node series
-    owners: Table[int32, Owner] ## pod index -> owner, as last listed
-    headVals: seq[float64]      ## id * windowSlots + offset
+    # the head window; emptied at every flush
+    ids: Table[string, int32]   ## key -> index in the head
+    byHash: Table[uint64, int32]
+    keys: seq[string]
+    hashes: seq[uint64]
+    headVals: seq[float64]      ## index * windowSlots + offset
     headMask: seq[uint64]
-    keysFd: cint
-    late*, added*, flushes*, sealedSpans*, writeErrors*, deletedSegments*: int
-    bytesWritten*: int64
+    owners: OwnerTable          ## pod -> owner, as last listed
+    scrubAt: string             ## the path `scrub` checked last
+    quarantined*: seq[string]   ## paths moved aside; the caller logs and clears
+    late*, added*, dropped*, flushes*, sealedSpans*, writeErrors*,
+      deletedSegments*, corruptFiles*, verifiedFiles*: int
+    bytesWritten*, bytesVerified*: int64
+  CorruptFile* = object of IOError
+    ## A file that is not what it says: bad structure or checksum.
+    file*: string
+  MissingFile* = object of IOError
 
 proc defaultLevels*(step = 10, rawSeconds = 7 * 86400,
                     coarseSeconds = 30 * 86400): seq[LevelSpec] =
@@ -67,6 +99,10 @@ proc defaultLevels*(step = 10, rawSeconds = 7 * 86400,
   result[0].retentionSpans = (rawSeconds + s0.step * s0.spanSlots - 1) div (s0.step * s0.spanSlots)
   result[1].retentionSpans = (coarseSeconds + s1.step * s1.spanSlots - 1) div (s1.step * s1.spanSlots)
 
+proc corrupt(path, why: string): ref CorruptFile =
+  result = newException(CorruptFile, why & " in " & path)
+  result.file = path
+
 # ---------------------------------------------------------------- small I/O
 
 proc putU(buf: var seq[byte], v: uint64, n: int) =
@@ -74,6 +110,21 @@ proc putU(buf: var seq[byte], v: uint64, n: int) =
 
 proc getU(buf: openArray[byte], off, n: int): uint64 =
   for i in 0 ..< n: result = result or (uint64(buf[off + i]) shl (8 * i))
+
+proc makeCrcTable(): array[256, uint32] =
+  for i in 0 ..< 256:
+    var c = uint32(i)
+    for _ in 0 ..< 8:
+      c = if (c and 1) != 0: (c shr 1) xor 0x82F63B78'u32 else: c shr 1
+    result[i] = c
+
+const crcTable = makeCrcTable()
+
+proc crc32c*(data: openArray[byte], crc = 0'u32): uint32 =
+  ## CRC-32C (Castagnoli); `crc` continues an earlier part.
+  var c = not crc
+  for b in data: c = crcTable[int((c xor uint32(b)) and 0xff)] xor (c shr 8)
+  not c
 
 proc writeAllFd(fd: cint, data: openArray[byte]): bool =
   var done = 0
@@ -115,9 +166,11 @@ proc add(w: var FileWriter, data: openArray[byte]) =
 proc finish(w: var FileWriter): bool =
   if w.fd < 0: return false
   if w.buf.len > 0 and not writeAllFd(w.fd, w.buf): w.ok = false
+  w.buf.setLen 0
   if fdatasync(w.fd) != 0: w.ok = false
   dropCache(w.fd)
   discard posix.close(w.fd)
+  w.fd = -1
   w.ok
 
 proc syncDir(dir: string) =
@@ -126,19 +179,10 @@ proc syncDir(dir: string) =
     discard fsync(fd)
     discard posix.close(fd)
 
-# ---------------------------------------------------------------- files
-
-proc header(magic: string, first: int64, step, slots: int): seq[byte] =
-  for c in magic: result.add byte(c)
-  result.putU(cast[uint64](first), 8)
-  result.putU(uint64(step), 4)
-  result.putU(uint64(slots), 4)
-  result.putU(0, 8)             # presence digest, set when the table ends
-
 # ---------------------------------------------------------------- hashes
 
 proc keyHash*(key: string): uint64 =
-  ## FNV-1a 64 of the key: names a series across replicas (ids are local).
+  ## FNV-1a 64 of the key: names a series in files and across replicas.
   result = 0xcbf29ce484222325'u64
   for c in key: result = (result xor uint64(ord(c))) * 0x100000001b3'u64
 
@@ -155,8 +199,8 @@ proc presenceBits*(present: openArray[bool]): seq[byte] =
     if p: result[i div 8] = result[i div 8] or byte(1 shl (i mod 8))
 
 proc seriesDigest*(kh: uint64, bits: openArray[byte]): uint64 =
-  ## The part of one series in a span digest. A span digest is the sum of
-  ## these over its series, so it does not depend on the order of local ids.
+  ## The part of one series in a digest. A digest is the sum of these over
+  ## its series, so it does not depend on their order.
   var h = kh
   for b in bits: h = mix64(h xor uint64(b))
   mix64(h xor uint64(bits.len))
@@ -165,57 +209,156 @@ proc ownersDigest*(t: OwnerTable): uint64 =
   ## The part of an owner table in a digest; does not depend on order.
   for k, o in t: result += mix64(keyHash(ownerRecord(k, o)) xor 0x6f776e657273'u64)
 
+# ---------------------------------------------------------------- reading files
+
+proc header(magic: string, first: int64, step, slots: int, digest: uint64): seq[byte] =
+  for c in magic: result.add byte(c)
+  result.putU(cast[uint64](first), 8)
+  result.putU(uint64(step), 4)
+  result.putU(uint64(slots), 4)
+  result.putU(digest, 8)
+
 type
   IdxEntry* = object
-    id*: uint32
-    off*, len*: uint32
+    hash*: uint64
+    off*, len*, crc*, keyOff*: uint32
   TableFile* = object         ## an open window or segment file
     fd*: cint
     first*: int64
-    digest*: uint64           ## presence digest of a segment (0 = not recorded)
+    digest*: uint64           ## presence digest
     step*, slots*, count*: int
-    indexOff: int64
+    size: int64
+    indexOff, keysOff, ownersOff: int64
+    keysLen, ownersLen: int
+    indexCrc, keysCrc, ownersCrc: uint32
     sealed*: bool
     path*: string
 
 proc openTable*(path: string): TableFile =
+  ## Opens a file and checks its structure and header CRC. Raises
+  ## MissingFile when there is no such file, CorruptFile when it is not a
+  ## good file of format 2, IOError when it cannot be read.
   result.path = path
   result.fd = posix.open(path.cstring, O_RDONLY)
-  if result.fd < 0: raise newException(IOError, "cannot open " & path)
+  if result.fd < 0:
+    let e = errno
+    if e == ENOENT: raise newException(MissingFile, "no file " & path)
+    raise newException(IOError, "cannot open " & path & ": " & $strerror(e))
+  var ok = false
+  defer:
+    if not ok:
+      discard posix.close(result.fd)
+      result.fd = -1
   var st: Stat
-  discard fstat(result.fd, st)
+  if fstat(result.fd, st) != 0: raise newException(IOError, "cannot stat " & path)
   let size = int64(st.st_size)
+  result.size = size
   var h: array[HdrLen, byte]
   var f: array[FtrLen, byte]
-  if size < HdrLen + FtrLen or not preadAll(result.fd, h, 0) or
-      not preadAll(result.fd, f, size - FtrLen):
-    discard posix.close(result.fd)
-    raise newException(IOError, "short file " & path)
+  if size < HdrLen + FtrLen: raise corrupt(path, "short file")
+  if not preadAll(result.fd, h, 0) or not preadAll(result.fd, f, size - FtrLen):
+    raise newException(IOError, "cannot read " & path)
   let magic = cast[string](h[0 ..< 8])
-  if magic != WinMagic and magic != SegMagic:
-    discard posix.close(result.fd)
-    raise newException(IOError, "bad magic in " & path)
+  if magic in OldMagics: raise corrupt(path, "format 1 (not read any more)")
+  if magic != WinMagic and magic != SegMagic: raise corrupt(path, "bad magic")
+  if crc32c(f.toOpenArray(0, 47), crc32c(h)) != uint32(getU(f, 48, 4)):
+    raise corrupt(path, "bad header checksum")
   result.sealed = magic == SegMagic
   result.first = cast[int64](getU(h, 8, 8))
   result.step = int(getU(h, 16, 4))
   result.slots = int(getU(h, 20, 4))
   result.digest = getU(h, 24, 8)
-  result.count = int(getU(f, 8, 4))
   result.indexOff = int64(getU(f, 0, 8))
-  if result.step <= 0 or result.indexOff < HdrLen or
-      result.indexOff + int64(result.count) * IdxLen != size - FtrLen:
-    discard posix.close(result.fd)
-    raise newException(IOError, "bad footer in " & path)
+  result.count = int(getU(f, 8, 4))
+  result.keysOff = int64(getU(f, 12, 8))
+  result.keysLen = int(getU(f, 20, 4))
+  result.ownersOff = int64(getU(f, 24, 8))
+  result.ownersLen = int(getU(f, 32, 4))
+  result.indexCrc = uint32(getU(f, 36, 4))
+  result.keysCrc = uint32(getU(f, 40, 4))
+  result.ownersCrc = uint32(getU(f, 44, 4))
+  if result.step <= 0 or result.slots <= 0 or result.indexOff < HdrLen or
+      result.indexOff + int64(result.count) * IdxLen != result.keysOff or
+      result.keysOff + result.keysLen != result.ownersOff or
+      result.ownersOff + result.ownersLen != size - FtrLen:
+    raise corrupt(path, "bad footer")
+  ok = true
 
 proc close*(t: var TableFile) =
   if t.fd >= 0: discard posix.close(t.fd)
   t.fd = -1
 
-type Cursor = object        ## reads the index of a table file in order
+proc parseIdx(buf: openArray[byte], o: int): IdxEntry =
+  IdxEntry(hash: getU(buf, o, 8), off: uint32(getU(buf, o + 8, 4)),
+           len: uint32(getU(buf, o + 12, 4)), crc: uint32(getU(buf, o + 16, 4)),
+           keyOff: uint32(getU(buf, o + 20, 4)))
+
+proc readPayload(t: TableFile, e: IdxEntry, buf: var seq[byte]) =
+  ## The entry, its CRC checked.
+  if int64(e.off) < HdrLen or int64(e.off) + int64(e.len) > t.indexOff:
+    raise corrupt(t.path, "entry outside the file")
+  buf.setLen int(e.len)
+  if e.len > 0 and not preadAll(t.fd, buf, int64(e.off)):
+    raise newException(IOError, "cannot read an entry of " & t.path)
+  if crc32c(buf) != e.crc: raise corrupt(t.path, "bad entry checksum")
+
+type KeyReader = object       ## reads keys of a file near one another
+  buf: seq[byte]
+  base: int64                 ## file offset of buf[0]
+
+proc fillAt(t: TableFile, r: var KeyReader, at: int64, need: int) =
+  let keysEnd = t.keysOff + t.keysLen
+  let n = int(min(int64(max(need, 4096)), keysEnd - at))
+  if n < need: raise corrupt(t.path, "key outside the key section")
+  r.buf.setLen n
+  if not preadAll(t.fd, r.buf, at): raise newException(IOError, "cannot read keys of " & t.path)
+  r.base = at
+
+proc keyOf(t: TableFile, r: var KeyReader, e: IdxEntry): string =
+  ## The key of an entry, checked against the entry's hash.
+  let at = t.keysOff + int64(e.keyOff)
+  if at < r.base or at + 2 > r.base + r.buf.len: t.fillAt(r, at, 2)
+  let n = int(getU(r.buf, int(at - r.base), 2))
+  if at + 2 + n > r.base + r.buf.len: t.fillAt(r, at, 2 + n)
+  let p = int(at - r.base) + 2
+  result = newString(n)
+  for i in 0 ..< n: result[i] = char(r.buf[p + i])
+  if keyHash(result) != e.hash: raise corrupt(t.path, "key does not match its hash")
+
+proc readOwners*(t: TableFile, ot: var OwnerTable) =
+  ## Adds the file's owner table to `ot` (a pod already there keeps its owner).
+  if t.ownersLen == 0: return
+  var buf = newSeq[byte](t.ownersLen)
+  if not preadAll(t.fd, buf, t.ownersOff):
+    raise newException(IOError, "cannot read owners of " & t.path)
+  if crc32c(buf) != t.ownersCrc: raise corrupt(t.path, "bad owner checksum")
+  try:
+    decodeOwners(buf, ot)
+  except ValueError:
+    raise corrupt(t.path, "bad owner table")
+
+proc readKeys*(t: TableFile): seq[string] =
+  ## Every key of the file, in index order.
+  var buf = newSeq[byte](t.keysLen)
+  if t.keysLen > 0 and not preadAll(t.fd, buf, t.keysOff):
+    raise newException(IOError, "cannot read keys of " & t.path)
+  if crc32c(buf) != t.keysCrc: raise corrupt(t.path, "bad key checksum")
+  var p = 0
+  while p < buf.len:
+    if p + 2 > buf.len: raise corrupt(t.path, "short key")
+    let n = int(getU(buf, p, 2))
+    if p + 2 + n > buf.len: raise corrupt(t.path, "short key")
+    result.add cast[string](buf[p + 2 ..< p + 2 + n])
+    p += 2 + n
+  if result.len != t.count: raise corrupt(t.path, "key count")
+
+type Cursor = object        ## reads the index of a file in order, with keys
   t: TableFile
-  buf: array[85 * IdxLen, byte]
+  buf: array[64 * IdxLen, byte]
   have, at, next: int
   cur: IdxEntry
+  key: string
+  keys: KeyReader
   done: bool
 
 proc advance(c: var Cursor) =
@@ -224,22 +367,23 @@ proc advance(c: var Cursor) =
     if left <= 0:
       c.done = true
       return
-    let n = min(left, 85)
+    let n = min(left, 64)
     if not preadAll(c.t.fd, c.buf.toOpenArray(0, n * IdxLen - 1),
                     c.t.indexOff + int64(c.next) * IdxLen):
-      raise newException(IOError, "index read failed in " & c.t.path)
+      raise newException(IOError, "cannot read the index of " & c.t.path)
     c.have = n
     c.at = 0
     c.next += n
-  let o = c.at * IdxLen
-  c.cur = IdxEntry(id: uint32(getU(c.buf, o, 4)), off: uint32(getU(c.buf, o + 4, 4)),
-                   len: uint32(getU(c.buf, o + 8, 4)))
+  let prev = c.cur.hash
+  let first = c.next - c.have + c.at == 0
+  c.cur = parseIdx(c.buf, c.at * IdxLen)
   inc c.at
+  if not first and c.cur.hash <= prev: raise corrupt(c.t.path, "index not sorted")
+  c.key = c.t.keyOf(c.keys, c.cur)
 
-proc readPayload(t: TableFile, e: IdxEntry, buf: var seq[byte]) =
-  buf.setLen int(e.len)
-  if e.len > 0 and not preadAll(t.fd, buf, int64(e.off)):
-    raise newException(IOError, "payload read failed in " & t.path)
+proc cursor(t: TableFile): Cursor =
+  result = Cursor(t: t)
+  result.advance()
 
 type Blocks* = seq[tuple[present: seq[bool], vals: seq[float64]]]
 
@@ -267,43 +411,121 @@ proc decodeEntry*(t: TableFile, payload: seq[byte], blocks: var Blocks) =
     decodeBlock(raw.toOpenArray(p, p + l - 1), blocks[i].present, blocks[i].vals)
     p += l
 
-# ---------------------------------------------------------------- table writer
+type Verdict* = enum
+  vOk, vCorrupt, vUnreadable, vMissing
+
+proc verifyTable*(path: string, why: var string, bytes: var int64): Verdict =
+  ## Checks every part of a file: structure, header, index order, every
+  ## entry, key and owner record. `bytes` grows by the file's size.
+  var t: TableFile
+  try:
+    t = openTable(path)
+  except MissingFile:
+    return vMissing
+  except CorruptFile as e:
+    why = e.msg
+    return vCorrupt
+  except IOError as e:
+    why = e.msg
+    return vUnreadable
+  defer:
+    dropCache(t.fd)
+    t.close()
+  bytes += t.size
+  try:
+    var idx = newSeq[byte](t.count * IdxLen)
+    if idx.len > 0 and not preadAll(t.fd, idx, t.indexOff):
+      raise newException(IOError, "cannot read the index of " & path)
+    if crc32c(idx) != t.indexCrc: raise corrupt(path, "bad index checksum")
+    let keys = t.readKeys()
+    var payload: seq[byte]
+    for i in 0 ..< t.count:
+      let e = parseIdx(idx, i * IdxLen)
+      if i > 0 and e.hash <= parseIdx(idx, (i - 1) * IdxLen).hash:
+        raise corrupt(path, "index not sorted")
+      if keyHash(keys[i]) != e.hash: raise corrupt(path, "key does not match its hash")
+      t.readPayload(e, payload)
+    var ot: OwnerTable
+    t.readOwners(ot)
+    vOk
+  except CorruptFile as e:
+    why = e.msg
+    vCorrupt
+  except IOError as e:
+    why = e.msg
+    vUnreadable
+
+# ---------------------------------------------------------------- writing files
 
 type TableWriter = object
   w: FileWriter
-  index: seq[byte]
+  index, keys, owners: seq[byte]
   count: int
-  tmp, final: string
+  tmp, final, magic: string
+  first: int64
+  step, slots: int
   digest: uint64
+  last: uint64
 
 proc beginTable(final, magic: string, first: int64, step, slots: int): TableWriter =
-  result.final = final
-  result.tmp = final & ".tmp"
+  result = TableWriter(final: final, tmp: final & ".tmp", magic: magic, first: first,
+                       step: step, slots: slots)
   result.w = openWriter(result.tmp)
-  result.w.add header(magic, first, step, slots)
+  if result.w.ok: result.w.add header(magic, first, step, slots, 0)
 
-proc addEntry(t: var TableWriter, id: int, payload: openArray[byte]) =
-  t.index.putU(uint64(id), 4)
+proc addEntry(t: var TableWriter, kh: uint64, key: string, payload: openArray[byte]) =
+  ## Entries go in ascending key-hash order, each hash once.
+  doAssert t.count == 0 or kh > t.last, "entries out of order"
+  doAssert key.len <= 0xffff
+  t.last = kh
+  t.index.putU(kh, 8)
   t.index.putU(uint64(t.w.pos), 4)
   t.index.putU(uint64(payload.len), 4)
+  t.index.putU(uint64(crc32c(payload)), 4)
+  t.index.putU(uint64(t.keys.len), 4)
+  t.keys.putU(uint64(key.len), 2)
+  for c in key: t.keys.add byte(c)
   t.w.add payload
   inc t.count
 
+proc setOwners(t: var TableWriter, ot: OwnerTable) =
+  if ot.len == 0: return
+  t.owners = encodeOwners(ot)
+  t.digest += ownersDigest(ot)
+
 proc endTable(t: var TableWriter, tag: string, written: var int64): bool =
+  if not t.w.ok:
+    discard t.w.finish()
+    removeFile(t.tmp)
+    return false
+  if t.digest == 0: t.digest = 1            # 0 means "nothing there"
   let indexOff = t.w.pos
   t.w.add t.index
+  let keysOff = t.w.pos
+  t.w.add t.keys
+  let ownersOff = t.w.pos
+  t.w.add t.owners
   var ftr: seq[byte]
   ftr.putU(uint64(indexOff), 8)
   ftr.putU(uint64(t.count), 4)
+  ftr.putU(uint64(keysOff), 8)
+  ftr.putU(uint64(t.keys.len), 4)
+  ftr.putU(uint64(ownersOff), 8)
+  ftr.putU(uint64(t.owners.len), 4)
+  ftr.putU(uint64(crc32c(t.index)), 4)
+  ftr.putU(uint64(crc32c(t.keys)), 4)
+  ftr.putU(uint64(crc32c(t.owners)), 4)
+  let hdr = header(t.magic, t.first, t.step, t.slots, t.digest)
+  ftr.putU(uint64(crc32c(ftr, crc32c(hdr))), 4)
   for c in tag: ftr.add byte(c)
   t.w.add ftr
-  if t.digest != 0 and t.w.ok:
+  if t.w.ok:
     if not writeAllFd(t.w.fd, t.w.buf): t.w.ok = false
     t.w.buf.setLen 0
-    var d: seq[byte]
-    d.putU(t.digest, 8)
-    if pwrite(t.w.fd, d[0].addr, 8, Off(24)) != 8: t.w.ok = false
-  if not t.w.finish(): return false
+    if pwrite(t.w.fd, hdr[24].unsafeAddr, 8, Off(24)) != 8: t.w.ok = false
+  if not t.w.finish():
+    removeFile(t.tmp)
+    return false
   written += t.w.pos
   try:
     moveFile(t.tmp, t.final)           # rename(2) within one file system
@@ -348,57 +570,15 @@ iterator tableFiles*(dir: string): (char, int64, string) =
     if result == 0: result = cmp(a[2], b[2]))
   for f in found: yield f
 
-# ---------------------------------------------------------------- keys
-
-proc readKeys(path: string, each: proc (id: int32, key: string) {.gcsafe.}) =
-  if not fileExists(path): return
-  let data = cast[seq[byte]](readFile(path))
-  var p = 0
-  while p + 6 <= data.len:
-    let id = int32(getU(data, p, 4))
-    let n = int(getU(data, p + 4, 2))
-    if p + 6 + n > data.len: break          # torn tail: ignored
-    each(id, cast[string](data[p + 6 ..< p + 6 + n]))
-    p += 6 + n
-
-proc keyNames*(dir: string): Table[int32, string] =
-  var t: Table[int32, string]
-  readKeys(dir / "keys.log", proc (id: int32, key: string) = t[id] = key)
-  t
+# ---------------------------------------------------------------- store
 
 proc podOfKey(key: string): string =
   ## "namespace \x1f pod" of a pod or container series, "" otherwise.
   let f = key.split('\x1f')
   if f.len == 5 and f[3].len > 0: podKey(f[2], f[3]) else: ""
 
-proc podIndex(s: var Store, pk: string): int32 =
-  if pk.len == 0: return -1
-  let h = hash(pk)
-  result = s.podIdx.getOrDefault(h, -1)
-  if result < 0:
-    result = int32(s.pods.len)
-    s.podIdx[h] = result
-    s.pods.add pk
-
-proc idFor(s: var Store, key: string): int32 =
-  let h = hash(key)
-  result = s.ids.getOrDefault(h, -1)
-  if result >= 0: return
-  result = int32(s.ids.len)
-  s.ids[h] = result
-  s.hashes.add keyHash(key)
-  s.seriesPod.add s.podIndex(podOfKey(key))
-  var rec: seq[byte]
-  rec.putU(uint64(result), 4)
-  rec.putU(uint64(key.len), 2)
-  for c in key: rec.add byte(c)
-  if s.keysFd < 0 or not writeAllFd(s.keysFd, rec): inc s.writeErrors
-  s.headVals.setLen (int(result) + 1) * s.windowSlots
-  s.headMask.setLen int(result) + 1
-
-# ---------------------------------------------------------------- store
-
 proc newStore*(dir: string, windowSlots: int, levels: seq[LevelSpec]): Store =
+  ## Raises IOError on a data directory of format 1 (it has keys.log).
   doAssert levels.len >= 1
   doAssert windowSlots in 1 .. 64 and levels[0].spanSlots mod windowSlots == 0,
     "window slots must divide the level-0 span and be at most 64"
@@ -411,70 +591,47 @@ proc newStore*(dir: string, windowSlots: int, levels: seq[LevelSpec]): Store =
         "a span of the level below fills whole slots of the next level"
       doAssert (l.spanSlots * l.step) mod (lo.spanSlots * lo.step) == 0,
         "a span holds whole spans of the level below"
+  if fileExists(dir / "keys.log"):
+    raise newException(IOError, dir & " holds data of format 1 (keys.log), " &
+      "which this version does not read: move it away and start empty; " &
+      "replica repair fills it from a peer")
   createDir(dir)
   for i in 0 ..< levels.len: createDir(levelDir(dir, i))
-  result = Store(dir: dir, windowSlots: windowSlots, levels: levels, keysFd: -1)
-  var ids: Table[Hash, int32]
-  var hashes: seq[uint64]
-  var podKeys: seq[string]
-  readKeys(dir / "keys.log", proc (id: int32, key: string) =
-    ids[hash(key)] = id
-    if int(id) >= hashes.len:
-      hashes.setLen int(id) + 1
-      podKeys.setLen int(id) + 1
-    hashes[id] = keyHash(key)
-    podKeys[id] = podOfKey(key))
-  result.ids = ids
-  result.hashes = hashes
-  for pk in podKeys: result.seriesPod.add result.podIndex(pk)
-  result.keysFd = posix.open(cstring(dir / "keys.log"), O_WRONLY or O_CREAT or O_APPEND, 0o640)
-  result.headVals.setLen ids.len * windowSlots
-  result.headMask.setLen ids.len
+  Store(dir: dir, windowSlots: windowSlots, levels: levels)
 
 proc step*(s: Store): int = s.levels[0].step
 
-proc seriesCount*(s: Store): int = s.ids.len
+proc seriesCount*(s: Store): int = s.keys.len
+  ## Series in the head window.
 
-proc seriesId*(s: var Store, key: string): int32 =
-  ## The local id of a key, added to keys.log when it is new.
-  s.idFor(key)
-
-proc hashOf*(s: Store, id: int32): uint64 =
-  if id >= 0 and int(id) < s.hashes.len: s.hashes[id] else: 0
-
-proc hashOfAll*(s: Store): seq[uint64] = s.hashes
-  ## id -> keyHash of every series (a copy).
+proc idFor(s: var Store, key: string): int32 =
+  ## The index of a key in the head; -1 when it cannot be kept (too long,
+  ## or another key of the head has the same hash).
+  result = s.ids.getOrDefault(key, -1)
+  if result >= 0: return
+  if key.len == 0 or key.len > 0xffff: return -1
+  let kh = keyHash(key)
+  if kh in s.byHash: return -1
+  result = int32(s.keys.len)
+  s.ids[key] = result
+  s.byHash[kh] = result
+  s.keys.add key
+  s.hashes.add kh
+  s.headVals.setLen (int(result) + 1) * s.windowSlots
+  s.headMask.setLen int(result) + 1
 
 proc setOwners*(s: var Store, listed: openArray[(string, string, Owner)]) =
   ## The owners from a listing of pods (namespace, pod, owner). Owners of
   ## pods that are not listed any more are kept while the head window holds
   ## their series, then dropped: a window file keeps what it needs.
-  var t: Table[int32, Owner]
-  for id, m in s.headMask:
-    if m != 0:
-      let p = s.seriesPod[id]
-      if p >= 0 and p in s.owners: t[p] = s.owners[p]
-  for (ns, pod, o) in listed: t[s.podIndex(podKey(ns, pod))] = o
+  var t: OwnerTable
+  for k in s.keys:
+    let pk = podOfKey(k)
+    if pk.len > 0 and pk in s.owners: t[pk] = s.owners[pk]
+  for (ns, pod, o) in listed: t[podKey(ns, pod)] = o
   s.owners = t
 
-proc knowsOwner*(s: Store, ns, pod: string): bool =
-  let p = s.podIdx.getOrDefault(hash(podKey(ns, pod)), -1)
-  p >= 0 and p in s.owners
-
-proc packOwners(t: OwnerTable, sealed: bool): seq[byte] =
-  let raw = encodeOwners(t)
-  if not sealed: return raw
-  result.putU(uint64(raw.len), 4)
-  result.add zstdCompress(raw)
-
-proc unpackOwners(payload: openArray[byte], sealed: bool, t: var OwnerTable) =
-  if not sealed:
-    decodeOwners(payload, t)
-    return
-  if payload.len < 4: raise newException(ValueError, "short owner entry")
-  let n = int(getU(payload, 0, 4))
-  if n > 16 shl 20: raise newException(ValueError, "owner table too large")
-  decodeOwners(zstdDecompress(payload.toOpenArray(4, payload.len - 1), n), t)
+proc knowsOwner*(s: Store, ns, pod: string): bool = podKey(ns, pod) in s.owners
 
 proc slotOf*(s: Store, tsMs: int64): int64 = tsMs div 1000 div s.step
 
@@ -488,70 +645,87 @@ proc add*(s: var Store, key: string, slot: int64, value: float64) =
     inc s.late
     return
   let id = s.idFor(key)
+  if id < 0:
+    inc s.dropped
+    return
   s.headVals[int(id) * s.windowSlots + int(off)] = value
   s.headMask[id] = s.headMask[id] or (1'u64 shl off)
   inc s.added
 
+proc quarantine*(s: var Store, path: string) =
+  ## Moves a corrupt file aside as `<path>.bad`: its range is then empty, and
+  ## replica repair fills it from a peer. The .bad file is kept for a look
+  ## and deleted with the data of its time.
+  try:
+    moveFile(path, path & ".bad")
+  except OSError:
+    inc s.writeErrors
+    return
+  syncDir(path.parentDir)
+  inc s.corruptFiles
+  s.quarantined.add path
+
 proc writeWindow(s: var Store): bool =
   ## The head window as one level-0 window file.
-  var any = false
-  for m in s.headMask:
-    if m != 0:
-      any = true
-      break
-  if not any: return true
+  if s.keys.len == 0: return true
   let final = levelDir(s.dir, 0) / ("w-" & $s.window & "-" & stamp() & ".rw")
   var tw = beginTable(final, WinMagic, s.window, s.step, s.windowSlots)
-  if not tw.w.ok: return false
+  var order = newSeq[(uint64, int)](s.keys.len)
+  for i in 0 ..< order.len: order[i] = (s.hashes[i], i)
+  order.sort()
   var present = newSeq[bool](s.windowSlots)
   var vals: seq[float64]
-  for id in 0 ..< s.headMask.len:
+  var ot: OwnerTable
+  for (_, id) in order:
     let m = s.headMask[id]
     if m == 0: continue
     vals.setLen 0
     for j in 0 ..< s.windowSlots:
       present[j] = ((m shr j) and 1) == 1
       if present[j]: vals.add s.headVals[id * s.windowSlots + j]
-    tw.addEntry(id, packEntry(@[encodeBlock(present, vals)]))
+    tw.addEntry(s.hashes[id], s.keys[id], packEntry(@[encodeBlock(present, vals)]))
     tw.digest += seriesDigest(s.hashes[id], presenceBits(present))
-  var ot: OwnerTable
-  for id in 0 ..< s.headMask.len:
-    if s.headMask[id] != 0:
-      let p = s.seriesPod[id]
-      if p >= 0 and p in s.owners: ot[s.pods[p]] = s.owners[p]
-  if ot.len > 0:
-    tw.addEntry(int(OwnersId), packOwners(ot, false))
-    tw.digest += ownersDigest(ot)
-  if tw.digest == 0: tw.digest = 1
+    let pk = podOfKey(s.keys[id])
+    if pk.len > 0 and pk in s.owners: ot[pk] = s.owners[pk]
+  tw.setOwners(ot)
   tw.endTable("RSWE", s.bytesWritten)
+
+proc minHash(cursors: openArray[Cursor], h: var uint64): bool =
+  for c in cursors:
+    if not c.done and (not result or c.cur.hash < h):
+      h = c.cur.hash
+      result = true
 
 proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
   ## Merges the window files of one span of level `li` into a segment, writes
   ## the aggregates of the span into the next level, deletes the windows.
+  ## Every input is checked whole first: a corrupt one is moved aside, and
+  ## one that cannot be read stops the seal (it is tried again later).
   let lv = s.levels[li]
   let n = lv.spanSlots
-  var cursors: seq[Cursor]
   # A window of a span that is already sealed (a repair patch) is merged
   # with the segment; the segment goes first, so the windows win per slot.
-  let old = levelDir(s.dir, li) / ("s-" & $span & ".rs")
-  if fileExists(old):
-    try:
-      var c = Cursor(t: openTable(old))
-      c.advance()
-      cursors.add c
-    except IOError:
-      inc s.writeErrors          # never replace a segment we cannot read
+  var inputs = @[levelDir(s.dir, li) / ("s-" & $span & ".rs")] & windows
+  var good: seq[string]
+  for i, p in inputs:
+    var why = ""
+    case verifyTable(p, why, s.bytesVerified)
+    of vOk: good.add p
+    of vMissing: discard
+    of vCorrupt: s.quarantine(p)
+    of vUnreadable:
+      inc s.writeErrors          # never replace what we cannot read
       return false
-  for p in windows:
-    try:
-      var c = Cursor(t: openTable(p))
-      c.advance()
-      cursors.add c
-    except IOError:
-      inc s.writeErrors          # a damaged window file stays for a look
+  var cursors: seq[Cursor]
+  defer:
+    for c in cursors.mitems: c.t.close()
+  try:
+    for p in good: cursors.add cursor(openTable(p))
+  except IOError:
+    inc s.writeErrors
+    return false
   var seg = beginTable(levelDir(s.dir, li) / ("s-" & $span & ".rs"), SegMagic,
                        span, lv.step, n)
-  if not seg.w.ok: return false
   let next = li + 1 < s.levels.len
   var nxt: TableWriter
   var ratio, outSlots: int
@@ -561,205 +735,257 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
     outSlots = n div ratio
     nxt = beginTable(levelDir(s.dir, li + 1) / ("w-" & $(span div ratio) & "-" &
                      stamp() & ".rw"), WinMagic, span div ratio, nl.step, outSlots)
-    if not nxt.w.ok: return false
+  var ot: OwnerTable
   var vals: seq[seq[float64]]            # per block: values ...
   var has: seq[seq[bool]]                # ... and presence, over the span
   var payload: seq[byte]
   var blocks: Blocks
-  while true:
-    var minId = high(uint32)
-    for c in cursors:
-      if not c.done: minId = min(minId, c.cur.id)
-    if minId == high(uint32): break
-    if minId == OwnersId:                  # the owner tables: their union
-      var ot: OwnerTable
+  try:
+    for c in cursors: c.t.readOwners(ot)
+    var h: uint64
+    while cursors.minHash(h):
+      var nb = 0
+      var key = ""
       for c in cursors.mitems:
-        if c.done or c.cur.id != OwnersId: continue
-        readPayload(c.t, c.cur, payload)
-        try:
-          unpackOwners(payload, c.t.sealed, ot)
-        except ValueError:
-          inc s.writeErrors
+        if c.done or c.cur.hash != h: continue
+        if key.len == 0: key = c.key
+        if c.key != key:                   # two keys, one hash: the first stays
+          inc s.dropped
+          c.advance()
+          continue
+        c.t.readPayload(c.cur, payload)
+        decodeEntry(c.t, payload, blocks)
+        if nb == 0:
+          nb = blocks.len
+          has.setLen nb
+          vals.setLen nb
+          for b in 0 ..< nb:
+            has[b] = newSeq[bool](n)
+            vals[b] = newSeq[float64](n)
+        let base = int(c.t.first - span)
+        for b in 0 ..< min(nb, blocks.len):
+          var k = 0
+          for j, p in blocks[b].present:
+            if p:
+              let slot = base + j
+              if slot >= 0 and slot < n:
+                has[b][slot] = true        # a later window file wins
+                vals[b][slot] = blocks[b].vals[k]
+              inc k
         c.advance()
-      if ot.len > 0:
-        seg.addEntry(int(OwnersId), packOwners(ot, true))
-        seg.digest += ownersDigest(ot)
-        if next: nxt.addEntry(int(OwnersId), packOwners(ot, false))
-      continue
-    var nb = 0
-    for c in cursors.mitems:
-      if c.done or c.cur.id != minId: continue
-      readPayload(c.t, c.cur, payload)
-      decodeEntry(c.t, payload, blocks)
-      if nb == 0:
-        nb = blocks.len
-        has.setLen nb
-        vals.setLen nb
-        for b in 0 ..< nb:
-          has[b] = newSeq[bool](n)
-          vals[b] = newSeq[float64](n)
-      let base = int(c.t.first - span)
-      for b in 0 ..< min(nb, blocks.len):
-        var k = 0
-        for j, p in blocks[b].present:
-          if p:
-            let slot = base + j
-            if slot >= 0 and slot < n:
-              has[b][slot] = true        # a later window file wins
-              vals[b][slot] = blocks[b].vals[k]
-            inc k
-      c.advance()
-    if nb == 0: continue
-    var outBlocks: seq[seq[byte]]
-    var any = false
-    for b in 0 ..< nb:
-      var vs: seq[float64]
-      for i in 0 ..< n:
-        if has[b][i]: vs.add vals[b][i]
-      if vs.len > 0: any = true
-      outBlocks.add encodeBlock(has[b], vs)
-    if not any: continue
-    seg.addEntry(int(minId), zstdCompress(packEntry(outBlocks)))
-    seg.digest += seriesDigest(s.hashOf(int32(minId)), presenceBits(has[0]))
+      if nb == 0: continue
+      var outBlocks: seq[seq[byte]]
+      var any = false
+      for b in 0 ..< nb:
+        var vs: seq[float64]
+        for i in 0 ..< n:
+          if has[b][i]: vs.add vals[b][i]
+        if vs.len > 0: any = true
+        outBlocks.add encodeBlock(has[b], vs)
+      if not any: continue
+      seg.addEntry(h, key, zstdCompress(packEntry(outBlocks)))
+      seg.digest += seriesDigest(h, presenceBits(has[0]))
+      if next:
+        # last, min, max, avg over `ratio` slots; from raw values (one block)
+        # or from the same aggregate of the level below (four blocks)
+        var aggBlocks: seq[seq[byte]]
+        var anyOut = false
+        for a in 0 .. 3:
+          let b = if nb == 1: 0 else: a
+          var pres = newSeq[bool](outSlots)
+          var outV: seq[float64]
+          for o in 0 ..< outSlots:
+            var cnt = 0
+            var last, mn, mx, sum: float64
+            for k in 0 ..< ratio:
+              let i = o * ratio + k
+              if has[b][i]:
+                let v = vals[b][i]
+                if cnt == 0:
+                  mn = v
+                  mx = v
+                else:
+                  mn = min(mn, v)
+                  mx = max(mx, v)
+                last = v
+                sum += v
+                inc cnt
+            if cnt > 0:
+              pres[o] = true
+              outV.add(case a
+                of 0: last
+                of 1: mn
+                of 2: mx
+                else: sum / float64(cnt))
+          if outV.len > 0: anyOut = true
+          aggBlocks.add encodeBlock(pres, outV)
+        if anyOut: nxt.addEntry(h, key, packEntry(aggBlocks))
+  except IOError, ValueError:
+    # checked a moment ago, so a read that fails now is not a fault of the file
+    inc s.writeErrors
+    discard seg.w.finish()
+    removeFile(seg.tmp)
     if next:
-      # last, min, max, avg over `ratio` slots; from raw values (one block)
-      # or from the same aggregate of the level below (four blocks)
-      var aggBlocks: seq[seq[byte]]
-      var anyOut = false
-      for a in 0 .. 3:
-        let b = if nb == 1: 0 else: a
-        var pres = newSeq[bool](outSlots)
-        var outV: seq[float64]
-        for o in 0 ..< outSlots:
-          var cnt = 0
-          var last, mn, mx, sum: float64
-          for k in 0 ..< ratio:
-            let i = o * ratio + k
-            if has[b][i]:
-              let v = vals[b][i]
-              if cnt == 0:
-                mn = v
-                mx = v
-              else:
-                mn = min(mn, v)
-                mx = max(mx, v)
-              last = v
-              sum += v
-              inc cnt
-          if cnt > 0:
-            pres[o] = true
-            outV.add(case a
-              of 0: last
-              of 1: mn
-              of 2: mx
-              else: sum / float64(cnt))
-        if outV.len > 0: anyOut = true
-        aggBlocks.add encodeBlock(pres, outV)
-      if anyOut: nxt.addEntry(int(minId), packEntry(aggBlocks))
-  for c in cursors.mitems: c.t.close()
-  if seg.digest == 0: seg.digest = 1          # 0 means "not recorded"
+      discard nxt.w.finish()
+      removeFile(nxt.tmp)
+    return false
+  seg.setOwners(ot)
+  if next: nxt.setOwners(ot)
   if not seg.endTable("RSSE", s.bytesWritten): return false
   if next and not nxt.endTable("RSWE", s.bytesWritten): return false
-  for p in windows: removeFile(p)
+  for p in good:
+    if p.endsWith(".rw"): removeFile(p)
   inc s.sealedSpans
   true
 
 proc maintain*(s: var Store, nowSeconds: int64) =
   ## For every level, from the lowest: seals each finished span that still has
-  ## window files, and deletes segments older than the retention.
+  ## window files, and deletes segments (and files moved aside) older than
+  ## the retention.
   for li, lv in s.levels:
     let current = spanStart(lv.spanSlots, nowSeconds div lv.step)
+    let keepFrom = current - int64(lv.retentionSpans) * lv.spanSlots
     var bySpan: OrderedTable[int64, seq[string]]
     for (k, first, path) in tableFiles(levelDir(s.dir, li)):
       let sp = spanStart(lv.spanSlots, first)
       if k == 'w' and sp < current:
         bySpan.mgetOrPut(sp, @[]).add path
-      elif k == 's' and lv.retentionSpans > 0 and
-          first < current - int64(lv.retentionSpans) * lv.spanSlots:
+      elif k == 's' and lv.retentionSpans > 0 and first < keepFrom:
         removeFile(path)
         inc s.deletedSegments
+    if lv.retentionSpans > 0:
+      for kind, path in walkDir(levelDir(s.dir, li)):
+        if kind == pcFile and path.endsWith(".bad"):
+          let (k, first) = parseName(path.extractFilename)
+          if k != '?' and spanStart(lv.spanSlots, first) < keepFrom: removeFile(path)
     for span, files in bySpan:
       if not s.sealSpan(li, span, files): inc s.writeErrors
 
+proc scrub*(s: var Store, budget = ScrubBudget) =
+  ## Checks whole files, the next ones after those checked last time, until
+  ## `budget` bytes were read; a corrupt one is moved aside. Every file is
+  ## checked again after all the others were.
+  var all: seq[string]
+  for li in 0 ..< s.levels.len:
+    for (k, first, path) in tableFiles(levelDir(s.dir, li)): all.add path
+  if all.len == 0: return
+  all.sort()
+  var i = all.upperBound(s.scrubAt)
+  var read = 0'i64
+  for _ in 0 ..< all.len:
+    if read >= budget: break
+    if i >= all.len: i = 0
+    let p = all[i]
+    var why = ""
+    case verifyTable(p, why, read)
+    of vOk: inc s.verifiedFiles
+    of vCorrupt: s.quarantine(p)
+    of vUnreadable: inc s.writeErrors
+    of vMissing: discard
+    s.scrubAt = p
+    inc i
+  s.bytesVerified += read
+
 proc flush*(s: var Store) =
-  ## Writes the head window, moves the window on and seals finished spans.
+  ## Writes the head window, starts the next one, seals finished spans and
+  ## checks some files.
   if s.window == 0: return
   if not s.writeWindow(): inc s.writeErrors
-  for i in 0 ..< s.headMask.len: s.headMask[i] = 0
+  s.ids.clear()
+  s.byHash.clear()
+  s.keys.setLen 0
+  s.hashes.setLen 0
+  s.headVals.setLen 0
+  s.headMask.setLen 0
   s.window += s.windowSlots
   inc s.flushes
   s.maintain(s.window * s.step)
+  s.scrub()
 
 proc writePatch*(s: var Store, level: int, first: int64, slots: int,
-                 entries: var seq[(int32, seq[bool], seq[float64])],
+                 entries: var seq[(string, seq[bool], seq[float64])],
                  owners: OwnerTable = initTable[string, Owner]()): bool =
   ## A window file of level `level` that starts at `first`: the repair path
-  ## puts the slots it filled and the owners it lacked there. It is merged
-  ## with the rest of its span when the span is sealed (again).
+  ## puts the slots it filled and the owners it lacked there (key, presence,
+  ## values). It is merged with the rest of its span when the span is
+  ## sealed (again). Of keys with the same hash the first one stays.
   if entries.len == 0 and owners.len == 0: return true
-  entries.sort(proc (a, b: (int32, seq[bool], seq[float64])): int = cmp(a[0], b[0]))
+  entries.sort(proc (a, b: (string, seq[bool], seq[float64])): int =
+    cmp(keyHash(a[0]), keyHash(b[0])))
   let final = levelDir(s.dir, level) / ("w-" & $first & "-" & stamp() & ".rw")
   var tw = beginTable(final, WinMagic, first, s.levels[level].step, slots)
-  if not tw.w.ok: return false
-  for (id, present, vals) in entries:
-    tw.addEntry(int(id), packEntry(@[encodeBlock(present, vals)]))
-  if owners.len > 0: tw.addEntry(int(OwnersId), packOwners(owners, false))
+  var last = 0'u64
+  for i, (key, present, vals) in entries:
+    let kh = keyHash(key)
+    if (i > 0 and kh == last) or key.len > 0xffff:
+      inc s.dropped
+      continue
+    last = kh
+    tw.addEntry(kh, key, packEntry(@[encodeBlock(present, vals)]))
+    tw.digest += seriesDigest(kh, presenceBits(present))
+  tw.setOwners(owners)
   tw.endTable("RSWE", s.bytesWritten)
 
 proc close*(s: var Store) =
-  if s.keysFd >= 0:
-    discard fdatasync(s.keysFd)
-    discard posix.close(s.keysFd)
-    s.keysFd = -1
+  ## Nothing is open between calls; kept for callers that end a store.
+  discard
 
 # ---------------------------------------------------------------- reading
 
 iterator entries*(t: TableFile): IdxEntry =
-  var c = Cursor(t: t)
-  c.advance()
+  var c = cursor(t)
   while not c.done:
     yield c.cur
     c.advance()
 
 proc readEntry*(t: TableFile, e: IdxEntry, buf: var seq[byte]) = readPayload(t, e, buf)
 
-proc idOf*(dir, key: string): int32 =
-  result = -1
-  for i, k in keyNames(dir):
-    if k == key: return i
-
-proc findEntry*(t: TableFile, id: uint32, e: var IdxEntry): bool =
-  ## Binary search of the index (sorted by id); reads O(log n) index entries.
+proc findEntry*(t: TableFile, kh: uint64, e: var IdxEntry): bool =
+  ## Binary search of the index (sorted by key hash).
   var lo = 0
   var hi = t.count - 1
   var buf: array[IdxLen, byte]
   while lo <= hi:
     let mid = (lo + hi) div 2
     if not preadAll(t.fd, buf, t.indexOff + int64(mid) * IdxLen):
-      raise newException(IOError, "index read failed in " & t.path)
-    let got = uint32(getU(buf, 0, 4))
-    if got == id:
-      e = IdxEntry(id: got, off: uint32(getU(buf, 4, 4)), len: uint32(getU(buf, 8, 4)))
+      raise newException(IOError, "cannot read the index of " & t.path)
+    let got = getU(buf, 0, 8)
+    if got == kh:
+      e = parseIdx(buf, 0)
       return true
-    if got < id: lo = mid + 1 else: hi = mid - 1
+    if got < kh: lo = mid + 1 else: hi = mid - 1
   false
 
-proc history*(dir: string, id: int32, level = 0, agg = 0,
+proc overlaps(t: TableFile, fromS, toS: int64): bool =
+  (t.first + t.slots) * t.step > fromS and t.first * t.step <= toS
+
+proc history*(dir, key: string, level = 0, agg = 0,
               fromS = low(int64), toS = high(int64)): seq[(int64, float64)] =
   ## (unix seconds, value) of one series on one level within [fromS, toS],
   ## oldest first; when files overlap, the later file wins. On a level above
-  ## 0, `agg` picks last, min, max or avg (see AggNames).
-  if id < 0: return
+  ## 0, `agg` picks last, min, max or avg (see AggNames). A file that cannot
+  ## be read or fails a check is left out.
+  let kh = keyHash(key)
   var payload: seq[byte]
   var blocks: Blocks
   var e: IdxEntry
+  var kr: KeyReader
   for (kind, first, path) in tableFiles(levelDir(dir, level)):
-    var t = openTable(path)
+    var t: TableFile
+    try:
+      t = openTable(path)
+    except IOError:
+      continue
     defer: t.close()
-    if (t.first + t.slots) * t.step <= fromS or t.first * t.step > toS: continue
-    if not t.findEntry(uint32(id), e): continue
-    readPayload(t, e, payload)
-    decodeEntry(t, payload, blocks)
+    if not t.overlaps(fromS, toS): continue
+    try:
+      if not t.findEntry(kh, e): continue
+      kr.buf.setLen 0
+      if t.keyOf(kr, e) != key: continue           # another key, same hash
+      readPayload(t, e, payload)
+      decodeEntry(t, payload, blocks)
+    except IOError, ValueError:
+      continue
     let b = if blocks.len == 1: 0 else: agg
     if b >= blocks.len: continue
     var k = 0
@@ -779,60 +1005,86 @@ proc history*(dir: string, id: int32, level = 0, agg = 0,
       inc w
   result.setLen w
 
-proc history*(dir, key: string, level = 0, agg = 0,
-              fromS = low(int64), toS = high(int64)): seq[(int64, float64)] =
-  history(dir, idOf(dir, key), level, agg, fromS, toS)
+proc seriesKeys*(dir: string, level = 0, fromS = low(int64),
+                 toS = high(int64)): seq[string] =
+  ## The keys of the series in the files of a level that hold any time of
+  ## [fromS, toS], sorted. A file that cannot be read is left out.
+  var found: HashSet[string]
+  for (kind, first, path) in tableFiles(levelDir(dir, level)):
+    var t: TableFile
+    try:
+      t = openTable(path)
+    except IOError:
+      continue
+    defer: t.close()
+    if not t.overlaps(fromS, toS): continue
+    try:
+      for k in t.readKeys(): found.incl k
+    except IOError:
+      continue
+  for k in found: result.add k
+  result.sort()
 
 # ---------------------------------------------------------------- ranges
 
 type
-  SeriesProc* = proc (id: uint32, present: seq[bool], vals: seq[float64]) {.closure, gcsafe.}
-  HashProc* = proc (id: uint32): uint64 {.closure, gcsafe.}
+  SeriesProc* = proc (kh: uint64, key: string, present: seq[bool],
+                      vals: seq[float64]) {.closure, gcsafe.}
 
 proc rangeFiles(dir: string, level: int, first: int64, slots: int): seq[TableFile] =
   ## Open files of a level that hold slots of [first, first + slots), in the
-  ## order of tableFiles (a later one wins).
-  for (kind, f, path) in tableFiles(levelDir(dir, level)):
-    var t = openTable(path)
-    if t.first < first + slots and t.first + t.slots > first: result.add t
-    else: t.close()
+  ## order of tableFiles (a later one wins). Raises on a file that cannot be
+  ## opened or fails its header check.
+  try:
+    for (kind, f, path) in tableFiles(levelDir(dir, level)):
+      var t: TableFile
+      try:
+        t = openTable(path)
+      except MissingFile:
+        continue                   # moved aside or sealed meanwhile
+      if t.first < first + slots and t.first + t.slots > first: result.add t
+      else: t.close()
+  except IOError:
+    for t in result.mitems: t.close()
+    raise
 
 proc mergeRange*(dir: string, level: int, first: int64, slots: int,
                  onSeries: SeriesProc, owners: var OwnerTable) =
   ## Every series with a slot in [first, first + slots) of a level, merged
   ## over the files that hold the range (a later file wins per slot), one
-  ## series at a time in id order, with `present` cut to the range; and the
-  ## union of their owner tables. Level 0 only (one block per entry).
+  ## series at a time in key-hash order, with `present` cut to the range;
+  ## and the union of their owner tables. Level 0 only (one block per
+  ## entry). Raises CorruptFile (with the file) on a file that fails a check.
   doAssert level == 0
   var cursors: seq[Cursor]
-  for t in rangeFiles(dir, level, first, slots):
-    var c = Cursor(t: t)
-    c.advance()
-    cursors.add c
+  let files = rangeFiles(dir, level, first, slots)
   defer:
-    for c in cursors.mitems: c.t.close()
+    for t in files:
+      var x = t
+      x.close()
+  for t in files:
+    t.readOwners(owners)
+    cursors.add cursor(t)
   var payload: seq[byte]
   var blocks: Blocks
   var has = newSeq[bool](slots)
   var vals = newSeq[float64](slots)
-  while true:
-    var minId = high(uint32)
-    for c in cursors:
-      if not c.done: minId = min(minId, c.cur.id)
-    if minId == high(uint32): break
-    if minId == OwnersId:
-      for c in cursors.mitems:
-        if c.done or c.cur.id != OwnersId: continue
-        readPayload(c.t, c.cur, payload)
-        unpackOwners(payload, c.t.sealed, owners)
-        c.advance()
-      continue
+  var h: uint64
+  while cursors.minHash(h):
     for i in 0 ..< slots: has[i] = false
     var any = false
+    var key = ""
     for c in cursors.mitems:
-      if c.done or c.cur.id != minId: continue
+      if c.done or c.cur.hash != h: continue
+      if key.len == 0: key = c.key
+      if c.key != key:                     # two keys, one hash: the first stays
+        c.advance()
+        continue
       readPayload(c.t, c.cur, payload)
-      decodeEntry(c.t, payload, blocks)
+      try:
+        decodeEntry(c.t, payload, blocks)
+      except ValueError as e:
+        raise corrupt(c.t.path, e.msg)
       let off = int(c.t.first - first)
       var k = 0
       for j, p in blocks[0].present:
@@ -848,10 +1100,9 @@ proc mergeRange*(dir: string, level: int, first: int64, slots: int,
     var vs: seq[float64]
     for i in 0 ..< slots:
       if has[i]: vs.add vals[i]
-    onSeries(minId, has, vs)
+    onSeries(h, key, has, vs)
 
-proc rangeDigest*(dir: string, level: int, first: int64, slots: int,
-                  hashOf: HashProc): uint64 =
+proc rangeDigest*(dir: string, level: int, first: int64, slots: int): uint64 =
   ## Presence digest of [first, first + slots): the one recorded in the file
   ## when a single file is exactly that range, computed otherwise. 0 when the
   ## range holds nothing.
@@ -865,9 +1116,9 @@ proc rangeDigest*(dir: string, level: int, first: int64, slots: int,
   if fast != 0 or files.len == 0: return fast
   var d = 0'u64
   var owners: OwnerTable
-  mergeRange(dir, level, first, slots, proc (id: uint32, present: seq[bool],
-             vals: seq[float64]) {.gcsafe.} =
-    d += seriesDigest(hashOf(id), presenceBits(present)), owners)
+  mergeRange(dir, level, first, slots, proc (kh: uint64, key: string,
+             present: seq[bool], vals: seq[float64]) {.gcsafe.} =
+    d += seriesDigest(kh, presenceBits(present)), owners)
   d += ownersDigest(owners)
   if d == 0: d = 1
   d
@@ -888,9 +1139,7 @@ proc units*(dir: string, level: int): seq[(int64, int)] =
 
 proc ownersIn*(dir: string, level: int, fromS, toS: int64): OwnerTable =
   ## The union of the owner tables of the files of a level that hold any
-  ## time of [fromS, toS].
-  var e: IdxEntry
-  var payload: seq[byte]
+  ## time of [fromS, toS]. A file that cannot be read is left out.
   for (kind, f, path) in tableFiles(levelDir(dir, level)):
     var t: TableFile
     try:
@@ -898,10 +1147,8 @@ proc ownersIn*(dir: string, level: int, fromS, toS: int64): OwnerTable =
     except IOError:
       continue
     defer: t.close()
-    if (t.first + t.slots) * t.step <= fromS or t.first * t.step > toS: continue
-    if not t.findEntry(OwnersId, e): continue
-    readPayload(t, e, payload)
+    if not t.overlaps(fromS, toS): continue
     try:
-      unpackOwners(payload, t.sealed, result)
-    except ValueError:
+      t.readOwners(result)
+    except IOError:
       discard

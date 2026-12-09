@@ -19,8 +19,8 @@ No replica is the source of truth, so no replica is a single point of failure.
     default).
 
   The patches written into a unit belong to it.
-- **Names.** Local ids differ between replicas. On the wire a series is
-  named by the FNV-1a 64 hash of its key.
+- **Names.** A series is named by the FNV-1a 64 hash of its key, in the
+  files and on the wire (see [format.md](format.md)).
 - **Digest.** Every window file and sealed segment records a *presence
   digest* in its header. For each series a hash is made of the key hash and
   the bits of its filled slots, and the digest is the sum of these hashes
@@ -50,6 +50,10 @@ No replica is the source of truth, so no replica is a single point of failure.
   is replaced. Sealing also writes the aggregates and the owners one level
   up again. A segment that cannot be read is never replaced: the patch
   waits and `write_errors` grows.
+- **Corrupt files.** A file of ours that fails a checksum is moved aside
+  as `<name>.bad` (see [format.md](format.md#checks)). Its range is then
+  empty here, its digest differs from the peer's, and the range is
+  repaired like any gap.
 - **Convergence.** Repeated passes converge: A takes what B has and A lacks,
   B takes what A has and B lacks. After that the digests match and a pass
   queues nothing.
@@ -83,6 +87,8 @@ but every pass then computes digests by merging files, which costs more CPU.
 Counters in the stats line: `repair_passes`, `repair_queue`,
 `repair_units_checked`, `repair_units_repaired`, `repair_slots_filled`,
 `repair_series_added`, `repair_owners_added`, `repair_errors`.
+`repair_series_added` counts, per repaired unit, the series that unit had
+none of before; one series missing from 12 units counts 12.
 
 ## Wire format
 
@@ -106,10 +112,10 @@ lower-case hex.
 
 ## What was run
 
-**Tests (2026-12-09).** `tests/t_repair.nim`, 11 cases, all passed through
-`tools/ci.py`. The cases cover:
+**Tests (2026-12-09, format 2).** `tests/t_repair.nim`, 12 cases, all
+passed through `tools/ci.py`. The cases cover:
 
-- digests that do not depend on ids or values;
+- digests that do not depend on the order of series or on values;
 - a window file's recorded digest equal to the merged one;
 - A filled from B, sealed spans and windows of the open span, with every
   own value kept;
@@ -121,7 +127,8 @@ lower-case hex.
 - replicas with different `--window-slots` converging;
 - a unit not asked for again while its digests stay the same;
 - a forged key refused;
-- a broken segment never replaced;
+- a segment that cannot be opened never replaced;
+- a corrupt segment moved aside and filled again from the peer;
 - units past retention, and units not flushed here, not queued;
 - the same repair over mTLS, including the `400` answers.
 
@@ -161,6 +168,22 @@ lower-case hex.
     been closed, and A counted one scrape error before it reconnected.
     `tools/measure.py` therefore marked `no_scrape_errors` as failed. This
     comes from stopping the process, not from repair.
+
+**Format 2 on the home cluster (2026-12-09).** The second run repeated
+with format 2: 330 s, A stopped from 100 s to 190 s, A under
+`MemoryMax=8M` and `CPUQuota=10%`.
+
+| What | Result |
+|---|---|
+| A's repair after it woke | at +19 s and +59 s: 2 units, 4 050 slots = 9 rounds × 450 series, 93 owners |
+| slots B has and A lacks, after the run | 0 of 15 300; and 0 the other way |
+| owners, node views | 93 on each replica, equal; equal on all 6 nodes |
+| whole-file checks | 27 files on A, 15 on B; 0 corrupt |
+| A: anonymous memory max, cgroup peak | 1.21 MiB, 3.66 MiB; no OOM |
+| A: CPU average, throttled periods | 0.44 m, 0 |
+
+B logged 2 repair errors while A was stopped. A counted 1 scrape error after
+it woke (the stale keep-alive, as in the first run).
 
 **Not run:** replicas in Pods, `--peer-dns` against a headless Service,
 5 000 series, a replica that starts empty and pulls a week of units.
