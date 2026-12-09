@@ -74,10 +74,23 @@ suite "readiness":
     r.lastRoundOk = t0 + 45
     check r.state(t0 + 46) == nrReady
 
+  test "a wrong clock makes it not ready, whatever else is true":
+    var r = fresh(false)
+    r.update(t0, 0)
+    r.lastRoundOk = t0 + 10
+    check r.state(t0 + 10) == nrReady
+    r.clockOff = true
+    check r.state(t0 + 10) == nrClock
+    r.clockOff = false
+    check r.state(t0 + 10) == nrReady
+
   test "every state has its own text, and ready is 0":
     check int(nrReady) == 0
     check nrReady.text == "ready"
-    check nrCatchingUp.text != nrNoRound.text and nrNoRound.text != nrStale.text
+    var seen: seq[string]
+    for n in NotReady:
+      check n.text notin seen
+      seen.add n.text
 
 suite "recent queue":
   test "only units that end within the window count":

@@ -196,6 +196,21 @@ suite "repair, direct":
     # B lacks span 1 and A does not: nothing to take there; the rest is equal
     check pass(dirA, direct(dirB), r) == 0
 
+  test "units a peer no longer lists are forgotten, those of other peers are kept":
+    setupPair()
+    var r: RepairState
+    discard pass(dirA, direct(dirB), r)
+    check r.seenCount > 0
+    let remembered = r.seenCount
+    let silent: Getter = proc (path: string, onLine: LineProc): int =
+      200                                        # a peer with no units at all
+    var st = newStore(dirA, ws, levels)
+    r.plan(st, "other", silent, nowS)
+    check r.seenCount == remembered              # "peer"'s entries are not "other"'s
+    r.plan(st, "peer", silent, nowS)
+    check r.seenCount == 0
+    st.close()
+
   test "a peer that sends a key that does not match its hash is refused":
     setupPair()
     let honest = direct(dirB)

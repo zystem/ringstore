@@ -198,6 +198,30 @@ suite "store":
     check ownersIn(other, 0, low(int64), high(int64)).len == 1
     removeDir(other)
 
+  test "advanceTo skips the empty windows and seals the spans that ended":
+    var st = newStore(dir, 6, levels)
+    for slot in base ..< base + 6: st.add("g", slot, float64(slot - base))
+    st.advanceTo(base + 6)                 # the next window: one flush
+    check st.flushes == 1 and st.window == base + 6
+    st.add("g", base + 7, 7.0)
+    st.advanceTo(base + 7)                 # inside the window: nothing
+    check st.flushes == 1
+    # five days later: one flush, not 72 000; the span of the data is sealed
+    let later = base + 5 * 8640 + 3
+    st.advanceTo(later)
+    check st.flushes == 2
+    check st.window == later - later mod 6
+    check st.sealedSpans >= 1
+    st.add("g", later, 1.0)
+    st.flush()
+    check history(dir, "g").len == 6 + 1 + 1
+    check st.writeErrors == 0
+
+  test "advanceTo does nothing before the first sample":
+    var st = newStore(dir, 6, levels)
+    st.advanceTo(base + 1000)
+    check st.flushes == 0 and st.window == 0
+
   test "a data directory of format 1 is refused":
     createDir(dir)
     writeFile(dir / "keys.log", "")
