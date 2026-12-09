@@ -11,7 +11,7 @@ process is up (a liveness probe).
 
 ## Rules
 
-A replica is ready when both hold:
+A replica is ready when all three hold:
 
 1. **It has caught up with its peers.**
    - At least one repair pass ran, and
@@ -29,6 +29,8 @@ A replica is ready when both hold:
 2. **It scrapes.** The last good round is not older than 3 steps (30 s by
    default). A round is good when more than half of the nodes answered; a
    single node that is down does not make the replica unready.
+3. **Its clock agrees with the cluster's** (within `--max-clock-skew`, see
+   [clock.md](clock.md)). While it does not, nothing is stored.
 
 A unit that fails to repair (the peer answers with an error) is not kept in
 the queue: it is tried again at the next pass, and does not hold readiness
@@ -55,6 +57,7 @@ Reasons in the body of a `503`:
 | `not ready: catching up with the peers` | no pass ran yet, or recent units are still queued (before the grace is over, also a peer that did not answer) |
 | `not ready: no good scrape round yet` | caught up, but no round has had answers from more than half of the nodes |
 | `not ready: the last good scrape round is older than 3 steps` | scraping has stopped or failed for 30 s or more |
+| `not ready: our clock differs from the cluster's, nothing is stored` | the clock check failed; it comes first, before the other reasons |
 
 ## Settings (`ringstore run`)
 
@@ -87,7 +90,7 @@ not built.
 
 ## What was run
 
-**Tests (2026-12-09).** `tests/t_ready.nim`, 8 cases, and one case of
+**Tests (2026-12-09).** `tests/t_ready.nim`, 9 cases (the last one for the clock), and one case of
 `tests/t_server.nim`, all passed through `tools/ci.py`:
 
 - no peers: ready after the first good round;

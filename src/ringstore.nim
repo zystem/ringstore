@@ -9,7 +9,7 @@
 ##                  [--stats-every=60]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
-##                  [--ready-window=600] [--ready-grace=180]
+##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
 ##   ringstore dump --data=DIR
 ##   ringstore ready --port=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE
 ##                  [--host=127.0.0.1] [--server-name=ringstore]
@@ -22,6 +22,11 @@
 ## written with the windows and segments, and the read API stitches lanes
 ## with them (lanes.nim). Listing pods needs the right to list pods in every
 ## namespace.
+##
+## Our clock is checked against the cluster's, by the Date header of the API
+## server's responses (clock.nim): when it differs by more than
+## --max-clock-skew seconds (0 = no check) the round is scraped but nothing
+## is stored, and the replica is not ready. See docs/clock.md.
 ##
 ## Readiness (ready.nim): GET /readyz of the read API answers 200 once the
 ## replica has caught up with its peers and scrapes, else 503 and why; the
@@ -38,7 +43,7 @@
 ## are repaired, the newest first, while more than 3 s are left in the step.
 
 import std/[atomics, json, monotimes, nativesockets, os, sequtils, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[http, owners, prom, ready, repair, server, store, tls, codec]
+import ringstore/[clock, http, owners, prom, ready, repair, server, store, tls, codec]
 
 var stopRequested {.global.} = false
 
@@ -180,6 +185,10 @@ proc run(opts: Table[string, string]) =
   var key = newStringOfCap(160)
   var node = ""
   var roundSlot = 0'i64
+  let maxSkew = parseFloat(opts.getOrDefault("max-clock-skew", "60"))
+  var storing = true
+  var clockErr = 0.0
+  var clockOffRounds = 0
   let onLine = proc (line: openArray[char]) =
     if parseLine(line, s):
       key.setLen 0
@@ -194,8 +203,9 @@ proc run(opts: Table[string, string]) =
       key.add s.container
       # the slot of the scrape round, not the kubelet timestamp: cgroup stats
       # can be older than one step, and a slot holds the latest value known
-      st.add(key, roundSlot, s.value)
-      inc samples
+      if storing:
+        st.add(key, roundSlot, s.value)
+        inc samples
       if s.kind == kPodCpu and not needPods and not st.knowsOwner(s.namespace, s.pod):
         needPods = true
   while not stopRequested:
@@ -218,12 +228,26 @@ proc run(opts: Table[string, string]) =
         listed = @[]
         giveBack()
       let t0 = getMonoTime()
+      # our clock against the cluster's; with a wrong one nothing is stored
+      # (the round is still scraped, which keeps the cluster's time fresh)
+      clockErr = c.clock.error(epochTime(), t0)
+      let wrong = off(clockErr, maxSkew)
+      if wrong != rd.clockOff:
+        stderr.writeLine (if wrong: "clock: ours differs from the cluster's by " &
+          formatFloat(clockErr, ffDecimal, 1) & " s: not storing"
+          else: "clock: agrees with the cluster's again (" &
+          formatFloat(clockErr, ffDecimal, 1) & " s): storing")
+      rd.clockOff = wrong
+      storing = not wrong
+      if wrong: inc clockOffRounds
       roundSlot = int64(epochTime()) div step
-      while st.window > 0 and roundSlot >= st.window + st.windowSlots:
+      if storing:
         let t1 = getMonoTime()
-        st.flush()
-        flushedSince = true
-        flushMsMax = max(flushMsMax, int((getMonoTime() - t1).inMilliseconds))
+        let before = st.flushes
+        st.advanceTo(roundSlot)
+        if st.flushes > before:
+          flushedSince = true
+          flushMsMax = max(flushMsMax, int((getMonoTime() - t1).inMilliseconds))
       var answered = 0
       for n in nodes:
         node = n
@@ -254,6 +278,7 @@ proc run(opts: Table[string, string]) =
         " repair_units_checked=", rs.unitsChecked, " repair_units_repaired=", rs.unitsRepaired,
         " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
         " repair_owners_added=", rs.ownersAdded, " repair_errors=", rs.errors,
+        " clock_err_ms=", int(clockErr * 1000), " clock_off_rounds=", clockOffRounds,
         " ready=", int(rd.state(epochTime())) == 0,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
         " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes()

@@ -54,6 +54,10 @@ No replica is the source of truth, so no replica is a single point of failure.
   as `<name>.bad` (see [format.md](format.md#checks)). Its range is then
   empty here, its digest differs from the peer's, and the range is
   repaired like any gap.
+- **Memory.** A replica remembers, per peer, the units it has looked at
+  (the two digests last seen). It forgets a unit when the peer stops
+  listing it (a window merged into a sealed span, a span past retention),
+  so what it keeps is about as long as the peer's list of units.
 - **Convergence.** Repeated passes converge: A takes what B has and A lacks,
   B takes what A has and B lacks. After that the digests match and a pass
   queues nothing.

@@ -112,7 +112,7 @@ suite "server":
       check c.fetch(path)[0] == 400
 
   test "readyz is 200 when ready, else 503 with the reason; healthz stays 200":
-    for n in [nrCatchingUp, nrNoRound, nrStale]:
+    for n in [nrCatchingUp, nrNoRound, nrStale, nrClock]:
       readyState.store(int(n))
       var c = client("ca.pem", "node.pem", "node.key")
       check c.fetch("/readyz") == (503, @[n.text])

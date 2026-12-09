@@ -902,6 +902,17 @@ proc flush*(s: var Store) =
   s.maintain(s.window * s.step)
   s.scrub()
 
+proc advanceTo*(s: var Store, slot: int64) =
+  ## Flushes the head window when `slot` is past it and moves the head to the
+  ## window of `slot`. Windows in between have no data: they are skipped, not
+  ## flushed one by one (a pause of an hour is 60 of them with 1-minute
+  ## windows, and each flush also seals and checks files).
+  if s.window == 0 or slot < s.window + s.windowSlots: return
+  s.flush()
+  if slot >= s.window + s.windowSlots:
+    s.window = slot - floorMod(slot, int64(s.windowSlots))
+    s.maintain(s.window * s.step)
+
 proc writePatch*(s: var Store, level: int, first: int64, slots: int,
                  entries: var seq[(string, seq[bool], seq[float64])],
                  owners: OwnerTable = initTable[string, Owner]()): bool =

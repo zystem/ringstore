@@ -9,7 +9,9 @@
 ##      nothing recent is queued. With no peers (repair off, or a peer name
 ##      that resolves to nobody else) it is caught up at once;
 ##   2. and it scrapes: the last good round (more than half of the nodes
-##      answered) is not older than 3 steps.
+##      answered) is not older than 3 steps;
+##   3. and its clock agrees with the cluster's (clock.nim); while it does
+##      not, nothing is stored.
 ##
 ## Caught up is kept once reached: a gap that opens later is repaired within
 ## about a minute (repair.md), and does not take the replica out of service.
@@ -21,7 +23,9 @@ type
     nrCatchingUp = 1
     nrNoRound = 2
     nrStale = 3
+    nrClock = 4
   Readiness* = object
+    clockOff*: bool       ## our clock differs from the cluster's (clock.nim)
     startedAt*: float     ## epoch seconds
     grace*: float         ## seconds a peer that does not answer is waited for
     step*: int            ## seconds
@@ -41,6 +45,7 @@ proc update*(r: var Readiness, now: float, recentQueued: int) =
     r.caughtUp = true
 
 proc state*(r: Readiness, now: float): NotReady =
+  if r.clockOff: return nrClock
   if not r.caughtUp: return nrCatchingUp
   if r.lastRoundOk == 0: return nrNoRound
   if now - r.lastRoundOk > float(3 * r.step): return nrStale
@@ -52,3 +57,4 @@ proc text*(n: NotReady): string =
   of nrCatchingUp: "not ready: catching up with the peers"
   of nrNoRound: "not ready: no good scrape round yet"
   of nrStale: "not ready: the last good scrape round is older than 3 steps"
+  of nrClock: "not ready: our clock differs from the cluster's, nothing is stored"

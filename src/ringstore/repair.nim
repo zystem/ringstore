@@ -28,7 +28,7 @@
 ##
 ## Only level 0 is repaired; the levels above follow from it.
 
-import std/[algorithm, sequtils, strutils, tables]
+import std/[algorithm, sequtils, sets, strutils, tables]
 import store, owners
 
 type
@@ -259,6 +259,9 @@ proc digestOrQuarantine(s: var Store, first: int64, slots: int): uint64 =
       s.quarantine(e.file)
   s.localDigest(first, slots)
 
+proc seenCount*(r: RepairState): int = r.seen.len
+  ## Units remembered between passes (they are forgotten when the peer stops listing them).
+
 proc recentQueued*(r: RepairState, nowSeconds, windowSeconds: int64, step: int): int =
   ## Queued units that end within the last `windowSeconds` (see ready.nim).
   for u in r.queue:
@@ -268,7 +271,16 @@ proc plan*(r: var RepairState, s: var Store, peer: string, get: Getter, nowSecon
   ## Step 1 against one peer: queues the units worth a look, newest first.
   let (oldest, _) = s.keptSpans(0, nowSeconds)
   let flushed = if s.window > 0: s.window else: nowSeconds div s.step
-  for (first, slots, d) in remoteUnits(get):
+  let theirs = remoteUnits(get)
+  # forget the units the peer does not list any more (windows merged into a
+  # sealed span, spans past retention), or `seen` would grow for ever
+  var listed: HashSet[(int64, int)]
+  for (first, slots, d) in theirs: listed.incl (first, slots)
+  var gone: seq[(string, int64, int)]
+  for k in r.seen.keys:
+    if k[0] == peer and (k[1], k[2]) notin listed: gone.add k
+  for k in gone: r.seen.del k
+  for (first, slots, d) in theirs:
     if first < oldest or first + slots > flushed: continue
     let mine = s.digestOrQuarantine(first, slots)
     if d == mine: continue

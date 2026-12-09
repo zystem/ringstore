@@ -3,7 +3,7 @@
 ## never sits in memory whole. Chunked and Content-Length bodies are handled.
 
 import std/strutils
-import tls
+import tls, clock
 
 const ReadBuf = 8192
 const MaxLine = 64 * 1024
@@ -20,6 +20,7 @@ type
     requests*: int
     connects*: int
     timeoutMs*: int     ## connect, send and receive timeout; 0 = 10 s
+    clock*: ClockRef    ## the Date header of the last response that had one
 
 proc fill(c: var HttpClient) =
   c.len = c.tls.read(c.buf)
@@ -80,6 +81,7 @@ proc get*(c: var HttpClient, path, accept: string,
       of "transfer-encoding": chunked = "chunked" in value.toLowerAscii
       of "content-length": length = parseInt(value)
       of "connection": closeAfter = value.toLowerAscii == "close"
+      of "date": c.clock.note(value)
       else: discard
     var body = newStringOfCap(512)
     template feed(chExpr: char) =
