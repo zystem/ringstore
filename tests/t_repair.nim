@@ -1,5 +1,4 @@
-## Replica repair: two stores with different gaps (and different local ids)
-## repair each other, sealed spans and windows of the open span, slots and
+## Replica repair: two stores with different gaps repair each other, sealed spans and windows of the open span, slots and
 ## owners of pods; first through a direct call of the serving functions,
 ## then over mutual TLS through the read server. Test keys and certificates
 ## are made with `openssl` in a temporary directory (testpki.nim).
@@ -77,7 +76,7 @@ proc setupPair(windowSlotsB = ws) =
   ## is missing, A was down for the whole of span 1, and A never listed
   ## owners. B: k1 lacks slots 300-399 of span 0; B's values are A's + 1000,
   ## so a slot A had and B overwrote would show. Pods go in in a different
-  ## order, so the local ids differ.
+  ## order.
   removeDir(dirA)
   removeDir(dirB)
   fill(dirA, @["k1", "k3"], proc (p: string, o: int64): bool =
@@ -103,7 +102,7 @@ proc lanesOf(dir: string): seq[string] =
   res                     # the layout only: values differ between replicas
 
 suite "repair, direct":
-  test "the digest does not depend on local ids or on values":
+  test "the digest does not depend on the order series came in or on values":
     removeDir(dirA)
     removeDir(dirB)
     let all = proc (p: string, o: int64): bool = true
@@ -125,7 +124,7 @@ suite "repair, direct":
     let (f, n) = (t.first, t.slots)
     t.close()
     # a second file of the same window makes the digest be computed
-    var none: seq[(int32, seq[bool], seq[float64])]
+    var none: seq[(string, seq[bool], seq[float64])]
     var ot: OwnerTable
     ot[podKey("ns", "x")] = (kind: "Deployment", name: "web")
     check st.writePatch(0, f, n, none, ot)          # the same owner again
@@ -136,7 +135,10 @@ suite "repair, direct":
     setupPair()
     var r: RepairState
     check pass(dirA, direct(dirB), r) > 0
-    check r.errors == 0 and r.seriesAdded == 1     # k2
+    # series a unit had none of: k2 in all 12 units, k1 and k3 in span 1,
+    # k1 in the window 1452-1457 (inside its gap 1450-1459)
+    check r.errors == 0
+    check r.seriesAdded == 12 + 2 + 1
     let h = history(dirA, key("k1"))
     check h.len == 1500
     for (sec, v) in h:
@@ -217,17 +219,39 @@ suite "repair, direct":
   test "a segment that cannot be read is never replaced by a patch":
     setupPair()
     let seg = dirA / "l0" / ("s-" & $span0 & ".rs")
-    writeFile(seg, "broken")
+    removeFile(seg)
+    createSymlink(seg.extractFilename, seg)          # a loop: open fails, ELOOP
     var st = newStore(dirA, ws, levels)
-    var filled, added, owned: int
-    expect IOError:                                  # repair does not start
-      st.repairUnit(direct(dirB), span0, 720, filled, added, owned)
-    var patch = @[(st.seriesId(key("k1")), @[true] & newSeq[bool](719), @[1.0])]
+    var patch = @[(key("k1"), @[true] & newSeq[bool](719), @[1.0])]
     check st.writePatch(0, span0, 720, patch)
     st.maintain(nowS)
-    check st.writeErrors >= 1
-    check readFile(seg) == "broken"
+    check st.writeErrors >= 1 and st.corruptFiles == 0
+    check symlinkExists(seg) and expandSymlink(seg) == seg.extractFilename
+    check toSeq(walkFiles(dirA / "l0" / ("w-" & $span0 & "-*.rw"))).len == 1   # waits
     st.close()
+
+  test "a corrupt segment is moved aside and filled again from the peer":
+    setupPair()
+    let seg = dirA / "l0" / ("s-" & $span0 & ".rs")
+    writeFile(seg, "broken")
+    var r: RepairState
+    var st = newStore(dirA, ws, levels)
+    r.plan(st, "peer", direct(dirB), nowS)
+    check st.corruptFiles == 1 and fileExists(seg & ".bad")
+    while r.queue.len > 0:
+      let u = r.queue[0]
+      r.queue.delete(0)
+      r.work(st, u, direct(dirB), nowS)
+    check st.writeErrors == 0
+    st.close()
+    # span 0 now holds what B has: k1 without 300-399, k2 and k3 whole
+    let h = history(dirA, key("k1"), fromS = span0 * 10, toS = (span1 - 1) * 10)
+    check h.len == 620
+    check h.allIt(it[1] == valueOf(it[0] div 10, 1000.0))
+    check history(dirA, key("k3"), fromS = span0 * 10, toS = (span1 - 1) * 10).len == 720
+    var why = ""
+    var bytes = 0'i64
+    check verifyTable(seg, why, bytes) == vOk
 
   test "units past retention or not flushed here are not queued":
     setupPair()

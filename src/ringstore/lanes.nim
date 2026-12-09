@@ -35,7 +35,7 @@ type
     fromS*, toS*: int64
     grace*: int64              ## seconds, see the top
   Series = object
-    id: int32
+    key: string
     node, ns, pod, container: string
     first, last: int64
   LineEmit* = proc (line: string) {.closure, gcsafe.}
@@ -52,7 +52,7 @@ proc dash(s: string): string = (if s.len == 0: "-" else: s)
 
 proc span(dir: string, s: var Series, q: LaneQuery): bool =
   ## First and last time of a series in the window; false when it has none.
-  let h = history(dir, s.id, q.level, q.agg, q.fromS, q.toS)
+  let h = history(dir, s.key, q.level, q.agg, q.fromS, q.toS)
   if h.len == 0: return false
   s.first = h[0][0]
   s.last = h[^1][0]
@@ -123,7 +123,7 @@ proc emitGroup(dir: string, g: Group, q: LaneQuery, emit: LineEmit) =
     for i, p in pieces:
       let until = if i + 1 < pieces.len: pieces[i + 1].first - 1 else: q.toS
       if until < p.first: continue        # wholly covered by the next piece
-      let h = history(dir, p.id, q.level, q.agg, p.first, until)
+      let h = history(dir, p.key, q.level, q.agg, p.first, until)
       if h.len == 0: continue
       emit("piece " & p.pod.dash & " " & p.node.dash & " " & $h[0][0] & " " & $h[^1][0])
       for (t, v) in h: emit($t & " " & $v)
@@ -134,14 +134,14 @@ proc collect(dir: string, q: LaneQuery,
   ## workload, each with its first and last time in the window.
   let owners = ownersIn(dir, q.level, q.fromS, q.toS)
   var groups: Table[(string, string, string), Group]
-  for id, key in keyNames(dir):
+  for key in seriesKeys(dir, q.level, q.fromS, q.toS):
     let f = key.split('\x1f')
     if f.len != 5 or f[0] != q.metric: continue
     if q.container.len > 0 and f[4] != q.container: continue
     let owner: Owner = if q.metric in NodeMetrics: (kind: "Node", name: f[1])
                 else: owners.getOrDefault(f[2] & '\x1f' & f[3], (kind: "Pod", name: f[3]))
     if not want(f[1], f[2], f[3], owner): continue
-    var s = Series(id: id, node: f[1], ns: f[2], pod: f[3], container: f[4])
+    var s = Series(key: key, node: f[1], ns: f[2], pod: f[3], container: f[4])
     if not span(dir, s, q): continue
     let gk = (f[2], owner.kind, owner.name)
     if gk notin groups: groups[gk] = Group(ns: f[2], kind: owner.kind, name: owner.name)

@@ -165,32 +165,134 @@ suite "store":
     check st.late == 1
     st.close()
 
-  test "a restart keeps ids and the later copy of a window wins":
+  test "after a restart the later copy of a window wins":
     var st = newStore(dir, 30, levels)
     st.add("x", base, 1.0)
     st.add("y", base, 5.0)
     st.flush()
     st.close()
     var st2 = newStore(dir, 30, levels)
-    check st2.seriesCount == 2
     st2.add("y", base + 1, 6.0)           # same window as before the restart
     st2.add("y", base, 7.0)
     st2.flush()
     st2.close()
     check history(dir, "x") == @[(base * 10, 1.0)]
     check history(dir, "y") == @[(base * 10, 7.0), ((base + 1) * 10, 6.0)]
-    check keyNames(dir).len == 2
+    check seriesKeys(dir) == @["x", "y"]
 
-  test "a torn tail of keys.log is ignored":
+  test "a file is read with nothing else beside it":
+    # format 2 keeps the keys in the files: no key log that a crash could
+    # leave behind the data
     var st = newStore(dir, 30, levels)
-    st.add("ok", base, 1.0)
+    st.setOwners(@[("ns", "p", (kind: "Deployment", name: "web"))])
+    st.add("pmem\x1fn1\x1fns\x1fp\x1f", base, 3.0)
     st.flush()
     st.close()
-    let f = open(dir / "keys.log", fmAppend)
-    f.write "\x05\x00\x00\x00\x09\x00ab"       # says 9 bytes, has 2
-    f.close()
-    var st2 = newStore(dir, 30, levels)
-    check st2.seriesCount == 1
-    st2.close()
+    let other = dir & "-alone"
+    removeDir(other)
+    createDir(other / "l0")
+    for (k, first, path) in tableFiles(levelDir(dir, 0)):
+      copyFile(path, other / "l0" / path.extractFilename)
+    check history(other, "pmem\x1fn1\x1fns\x1fp\x1f") == @[(base * 10, 3.0)]
+    check seriesKeys(other) == @["pmem\x1fn1\x1fns\x1fp\x1f"]
+    check ownersIn(other, 0, low(int64), high(int64)).len == 1
+    removeDir(other)
+
+  test "a data directory of format 1 is refused":
+    createDir(dir)
+    writeFile(dir / "keys.log", "")
+    expect IOError:
+      discard newStore(dir, 30, levels)
+
+suite "checksums":
+  let dir = getTempDir() / "ringstore-t-crc"
+  let levels = defaultLevels(10, 0, 0)
+  const base = 1_000_000'i64 * 2880
+
+  setup:
+    removeDir(dir)
+
+  proc oneWindow(): string =
+    ## A store with one window file of three series and an owner; its path.
+    var st = newStore(dir, 30, levels)
+    st.setOwners(@[("ns", "p", (kind: "Deployment", name: "web"))])
+    for i in 0 ..< 3:
+      st.add("pmem\x1fn1\x1fns\x1fp" & $i & "\x1f", base, float64(i))
+    st.add("pmem\x1fn1\x1fns\x1fp\x1f", base + 1, 9.0)
+    st.flush()
+    st.close()
+    for (k, first, path) in tableFiles(levelDir(dir, 0)): result = path
+
+  proc flipAt(path: string, off: int64) =
+    var data = readFile(path)
+    let i = int(if off < 0: data.len + off else: off)
+    data[i] = char(ord(data[i]) xor 0x20)
+    writeFile(path, data)
+
+  test "CRC-32C of the standard check string":
+    check crc32c(cast[seq[byte]]("123456789")) == 0xE3069283'u32
+
+  test "a good file passes the whole check":
+    let p = oneWindow()
+    var why = ""
+    var bytes = 0'i64
+    check verifyTable(p, why, bytes) == vOk
+    check bytes == getFileSize(p)
+
+  test "a flipped byte in any part of a file is found":
+    # header, entries, index, keys, owners, footer: offsets from the layout
+    let p = oneWindow()
+    let size = getFileSize(p)
+    let good = readFile(p)
+    var t = openTable(p)
+    var offs = @[8'i64, 30, 40]                          # first slot, digest, an entry
+    var e: IdxEntry
+    for x in t.entries:
+      e = x
+    t.close()
+    let indexOff = int64(e.off) + int64(e.len)           # the index follows the entries
+    offs.add indexOff + 2                                # a key hash
+    offs.add indexOff + 4 * 24 + 5                       # a key
+    offs.add size - 56 - 3                               # the owner table
+    offs.add size - 56 + 1                               # the footer
+    for off in offs:
+      writeFile(p, good)
+      flipAt(p, off)
+      var why = ""
+      var bytes = 0'i64
+      check verifyTable(p, why, bytes) == vCorrupt
+      check why.len > 0
+    writeFile(p, good)
+
+  test "a corrupt file is left out of reads and moved aside by the scrub":
+    let p = oneWindow()
+    flipAt(p, 40)                                        # in the first entry
+    var bad = 0
+    for pod in ["p0", "p1", "p2", "p"]:
+      if history(dir, "pmem\x1fn1\x1fns\x1f" & pod & "\x1f").len == 0: inc bad
+    check bad == 1                       # that series is left out, not read wrong
+    var st = newStore(dir, 30, levels)
+    st.scrub()
+    check st.corruptFiles == 1
+    check st.quarantined == @[p]
+    check fileExists(p & ".bad") and not fileExists(p)
+    check seriesKeys(dir).len == 0
+    st.scrub()                                           # nothing left to check
+    check st.corruptFiles == 1
+
+  test "sealing moves a corrupt window aside and keeps the others":
+    var st = newStore(dir, 6, levels)
+    for slot in base ..< base + 18:                      # three windows
+      st.add("a", slot, float64(slot - base))
+      if (slot + 1) mod 6 == 0: st.flush()
+    var paths: seq[string]
+    for (k, first, path) in tableFiles(levelDir(dir, 0)): paths.add path
+    check paths.len == 3
+    flipAt(paths[1], 40)
+    st.maintain((base + 720) * 10)                       # the span is over
+    check st.corruptFiles == 1 and st.sealedSpans == 1
+    check fileExists(paths[1] & ".bad")
+    check history(dir, "a").len == 12                    # windows 1 and 3
+    st.close()
 
 junit.close()

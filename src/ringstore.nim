@@ -233,7 +233,9 @@ proc run(opts: Table[string, string]) =
         " round_ms_max=", roundMsMax, " flush_ms_max=", flushMsMax,
         " flushes=", st.flushes, " sealed_spans=", st.sealedSpans,
         " deleted_segments=", st.deletedSegments, " bytes_written=", st.bytesWritten,
-        " write_errors=", st.writeErrors,
+        " write_errors=", st.writeErrors, " dropped=", st.dropped,
+        " corrupt_files=", st.corruptFiles, " verified_files=", st.verifiedFiles,
+        " bytes_verified=", st.bytesVerified,
         " repair_passes=", rs.passes, " repair_queue=", rs.queue.len,
         " repair_units_checked=", rs.unitsChecked, " repair_units_repaired=", rs.unitsRepaired,
         " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
@@ -272,6 +274,9 @@ proc run(opts: Table[string, string]) =
         except CatchableError as e:
           inc rs.errors
           stderr.writeLine "repair: ", u.peer, " ", u.first, "+", u.slots, ": ", e.msg
+    for p in st.quarantined:
+      stderr.writeLine "corrupt file moved aside: ", p, ".bad"
+    st.quarantined.setLen 0
     var left = next - epochTime()
     while left > 0 and not stopRequested:
       sleep(int(min(left, 0.5) * 1000))
@@ -290,7 +295,7 @@ proc dump(opts: Table[string, string]) =
     if stat(path.cstring, sb) == 0: disk += int64(sb.st_blocks) * 512
   var payload: seq[byte]
   var blocks: Blocks
-  var line = "series=" & $keyNames(dir).len & " disk_bytes=" & $disk
+  var line = "series=" & $seriesKeys(dir, 0).len & " disk_bytes=" & $disk
   var rawPoints = 0
   for level in 0 .. 9:
     if not dirExists(levelDir(dir, level)): break
@@ -299,7 +304,6 @@ proc dump(opts: Table[string, string]) =
       if kind == 'w': inc windows else: inc segments
       var t = openTable(path)
       for e in t.entries:
-        if e.id == OwnersId: continue
         t.readEntry(e, payload)
         decodeEntry(t, payload, blocks)
         inc entries

@@ -4,10 +4,12 @@
 ## The unit of repair is a range of level-0 slots that is one file or a set
 ## of files on the peer: a sealed span (2 h by default) or a window of the
 ## open span (--window-slots, 1 min by default), with the patches written
-## into it. Series are named by `keyHash` (local ids differ between
-## replicas). Every unit has a presence digest over its series and its owner
-## table (store.nim), so two replicas with the same slots and owners have the
-## same digest whatever their values. A pass, per peer:
+## into it. Series are named by `keyHash`, in the files and on the wire.
+## Every unit has a presence digest over its series and its owner table
+## (store.nim), so two replicas with the same slots and owners have the same
+## digest whatever their values. A file of ours that fails a check is moved
+## aside (store.nim, `quarantine`), and its range is then repaired like an
+## empty one. A pass, per peer:
 ##
 ## 1. `GET /v1/repair/units?level=0` — "<first> <slots> <digest>" per unit.
 ##    Units with another digest than ours over the same range, that we have
@@ -65,27 +67,21 @@ proc toStr(l: openArray[char]): string =
 
 # ---------------------------------------------------------------- serving side
 
-proc idHashes(dir: string): Table[uint32, uint64] =
-  for id, key in keyNames(dir): result[uint32(id)] = keyHash(key)
-
 proc unitLines*(dir: string, level: int, emit: EmitProc) =
   ## "<first> <slots> <digest>" for every unit of a level.
-  let hs = idHashes(dir)
-  let hashOf: HashProc = proc (id: uint32): uint64 {.gcsafe.} = hs.getOrDefault(id, 0)
   for (first, slots) in units(dir, level):
     try:
-      emit($first & " " & $slots & " " & hex16(rangeDigest(dir, level, first, slots, hashOf)))
+      emit($first & " " & $slots & " " & hex16(rangeDigest(dir, level, first, slots)))
     except IOError, ValueError:
       discard                    # a damaged unit is not offered
 
 proc presenceLines*(dir: string, level: int, first: int64, slots: int, emit: EmitProc) =
   ## "<key hash> <presence bits>" for every series of a range, then
   ## "owner <namespace> <pod> <kind> <name>" for every owner record.
-  let hs = idHashes(dir)
   var ot: OwnerTable
-  mergeRange(dir, level, first, slots, proc (id: uint32, present: seq[bool],
-             vals: seq[float64]) {.gcsafe.} =
-    if id in hs: emit(hex16(hs[id]) & " " & bytesHex(presenceBits(present))), ot)
+  mergeRange(dir, level, first, slots, proc (kh: uint64, key: string,
+             present: seq[bool], vals: seq[float64]) {.gcsafe.} =
+    emit(hex16(kh) & " " & bytesHex(presenceBits(present))), ot)
   for k, o in ot:
     emit("owner " & k.replace('\x1f', ' ') & " " & o.kind & " " & o.name)
 
@@ -94,16 +90,11 @@ proc fetchLines*(dir: string, level: int, first: int64, slots: int,
   ## "<key hash> <entry> <key>" for the wanted series of a range.
   var want: Table[uint64, bool]
   for h in wanted: want[h] = true
-  var names: Table[uint32, (uint64, string)]
-  for id, key in keyNames(dir):
-    let h = keyHash(key)
-    if h in want: names[uint32(id)] = (h, key)
   var ot: OwnerTable
-  mergeRange(dir, level, first, slots, proc (id: uint32, present: seq[bool],
-             vals: seq[float64]) {.gcsafe.} =
-    if id in names:
-      let (h, key) = names[id]
-      emit(hex16(h) & " " & bytesHex(seriesEntry(present, vals)) & " " &
+  mergeRange(dir, level, first, slots, proc (kh: uint64, key: string,
+             present: seq[bool], vals: seq[float64]) {.gcsafe.} =
+    if kh in want:
+      emit(hex16(kh) & " " & bytesHex(seriesEntry(present, vals)) & " " &
            key.replace('\x1f', '\t')), ot)
 
 # ---------------------------------------------------------------- repairing side
@@ -116,14 +107,9 @@ proc keptSpans*(s: Store, level: int, nowSeconds: int64): (int64, int64) =
                else: low(int64)
   (oldest, current)
 
-proc hashProc(s: Store): HashProc =
-  let hs = s.hashOfAll()
-  result = proc (id: uint32): uint64 {.gcsafe.} =
-    if int(id) < hs.len: hs[id] else: 0
-
 proc localDigest*(s: Store, first: int64, slots: int): uint64 =
   ## Our digest over a range of level 0 (0 when we hold nothing there).
-  rangeDigest(s.dir, 0, first, slots, s.hashProc())
+  rangeDigest(s.dir, 0, first, slots)
 
 proc remoteUnits*(get: Getter, level = 0): seq[(int64, int, uint64)] =
   var res: seq[(int64, int, uint64)]
@@ -148,17 +134,21 @@ type LocalRange = object
 proc localRange(s: Store, first: int64, slots: int): LocalRange =
   var bits: seq[(uint64, seq[byte])]
   var ot: OwnerTable
-  let hashOf = s.hashProc()
-  let each: SeriesProc = proc (id: uint32, present: seq[bool],
+  let each: SeriesProc = proc (kh: uint64, key: string, present: seq[bool],
                               vals: seq[float64]) {.gcsafe.} =
-    bits.add((hashOf(id), presenceBits(present)))
+    bits.add((kh, presenceBits(present)))
   mergeRange(s.dir, 0, first, slots, each, ot)
   bits.sort(proc (a, b: (uint64, seq[byte])): int = cmp(a[0], b[0]))
   LocalRange(bits: bits, owners: ot)
 
-proc mine(l: LocalRange, kh: uint64, nbytes: int): seq[byte] =
+proc mine(l: LocalRange, kh: uint64, nbytes: int, found: var bool): seq[byte] =
   let i = l.bits.lowerBound(kh, proc (a: (uint64, seq[byte]), k: uint64): int = cmp(a[0], k))
-  if i < l.bits.len and l.bits[i][0] == kh: l.bits[i][1] else: newSeq[byte](nbytes)
+  found = i < l.bits.len and l.bits[i][0] == kh
+  if found: l.bits[i][1] else: newSeq[byte](nbytes)
+
+proc mine(l: LocalRange, kh: uint64, nbytes: int): seq[byte] =
+  var found: bool
+  l.mine(kh, nbytes, found)
 
 proc repairUnit*(s: var Store, get: Getter, first: int64, slots: int,
                  filled, added, ownersAdded: var int) =
@@ -215,7 +205,7 @@ proc repairUnit*(s: var Store, get: Getter, first: int64, slots: int,
             bad = toStr(l))
       if st2 != 200: raise newException(RepairError, "fetch: HTTP " & $st2)
       if bad.len > 0: raise newException(RepairError, "fetch: bad line " & bad)
-    var patch: seq[(int32, seq[bool], seq[float64])]
+    var patch: seq[(string, seq[bool], seq[float64])]
     let peerTable = TableFile(sealed: true, path: "peer", fd: -1)
     var blocks: Blocks
     for (kh, payload, key) in rows:
@@ -227,7 +217,8 @@ proc repairUnit*(s: var Store, get: Getter, first: int64, slots: int,
         raise newException(RepairError, "fetch: " & e.msg)
       if blocks.len != 1 or blocks[0].present.len != slots:
         raise newException(RepairError, "fetch: entry does not cover the range")
-      let have = local.mine(kh, nbytes)
+      var known: bool
+      let have = local.mine(kh, nbytes, known)
       var pres = newSeq[bool](slots)
       var vals: seq[float64]
       var k = 0
@@ -238,11 +229,9 @@ proc repairUnit*(s: var Store, get: Getter, first: int64, slots: int,
             vals.add blocks[0].vals[k]
           inc k
       if vals.len == 0: continue
-      let before = s.seriesCount
-      let id = s.seriesId(key)
-      if s.seriesCount > before: inc added
+      if not known: inc added                     # a series we had none of here
       filled += vals.len
-      patch.add (id, pres, vals)
+      patch.add (key, pres, vals)
     if not s.writePatch(0, first, slots, patch, ownersLeft):
       raise newException(RepairError, "cannot write a patch window")
     ownersAdded += ownersLeft.len
@@ -257,16 +246,26 @@ type
     ## digests last seen, so a unit is not asked for again until one changes.
     seen: Table[(string, int64, int), (uint64, uint64)]
     queue*: seq[Unit]
-    passes*, unitsChecked*, unitsRepaired*, slotsFilled*, seriesAdded*,
-      ownersAdded*, errors*: int
+    passes*, unitsChecked*, unitsRepaired*, slotsFilled*, ownersAdded*, errors*: int
+    seriesAdded*: int   ## series a repaired unit had none of before
 
-proc plan*(r: var RepairState, s: Store, peer: string, get: Getter, nowSeconds: int64) =
+proc digestOrQuarantine(s: var Store, first: int64, slots: int): uint64 =
+  ## Our digest of a range; a file of it that fails a check is moved aside
+  ## first (so the range is repaired from the peer).
+  for _ in 0 .. 16:
+    try:
+      return s.localDigest(first, slots)
+    except CorruptFile as e:
+      s.quarantine(e.file)
+  s.localDigest(first, slots)
+
+proc plan*(r: var RepairState, s: var Store, peer: string, get: Getter, nowSeconds: int64) =
   ## Step 1 against one peer: queues the units worth a look, newest first.
   let (oldest, _) = s.keptSpans(0, nowSeconds)
   let flushed = if s.window > 0: s.window else: nowSeconds div s.step
   for (first, slots, d) in remoteUnits(get):
     if first < oldest or first + slots > flushed: continue
-    let mine = s.localDigest(first, slots)
+    let mine = s.digestOrQuarantine(first, slots)
     if d == mine: continue
     if r.seen.getOrDefault((peer, first, slots), (0'u64, 0'u64)) == (d, mine): continue
     if r.queue.anyIt(it.peer == peer and it.first == first and it.slots == slots): continue
@@ -276,11 +275,15 @@ proc plan*(r: var RepairState, s: Store, peer: string, get: Getter, nowSeconds: 
 proc work*(r: var RepairState, s: var Store, u: Unit, get: Getter, nowSeconds: int64) =
   ## Steps 2 and 3 for one queued unit; a sealed span is sealed again.
   var filled, added, owned: int
-  s.repairUnit(get, u.first, u.slots, filled, added, owned)
+  try:
+    s.repairUnit(get, u.first, u.slots, filled, added, owned)
+  except CorruptFile as e:
+    s.quarantine(e.file)         # the next pass fills its range
+    raise newException(RepairError, e.msg)
   s.maintain(nowSeconds)
   inc r.unitsChecked
   if filled > 0 or owned > 0: inc r.unitsRepaired
   r.slotsFilled += filled
   r.seriesAdded += added
   r.ownersAdded += owned
-  r.seen[(u.peer, u.first, u.slots)] = (u.digest, s.localDigest(u.first, u.slots))
+  r.seen[(u.peer, u.first, u.slots)] = (u.digest, s.digestOrQuarantine(u.first, u.slots))
