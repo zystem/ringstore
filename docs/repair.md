@@ -76,6 +76,7 @@ sealed.
 | `--self-ip=IP` | `$POD_IP` | our own address, left out of the peers |
 | `--peer-server-name=NAME` | `ringstore` | the name the peers' certificates must carry |
 | `--repair-every=SECONDS` | 60 | the longest time between passes |
+| `--ready-window=SECONDS`, `--ready-grace=SECONDS` | 600, 180 | when a replica counts as caught up: see [readiness.md](readiness.md) |
 
 Repair is on when `--peers` or `--peer-dns` is given. It needs `--tls-ca`,
 `--tls-cert` and `--tls-key`: the same mTLS identity serves the read API and

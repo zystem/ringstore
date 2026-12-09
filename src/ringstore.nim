@@ -9,7 +9,10 @@
 ##                  [--stats-every=60]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
+##                  [--ready-window=600] [--ready-grace=180]
 ##   ringstore dump --data=DIR
+##   ringstore ready --port=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE
+##                  [--host=127.0.0.1] [--server-name=ringstore]
 ##
 ## Stats lines go to stderr: one line of key=value every --stats-every seconds.
 ##
@@ -19,6 +22,10 @@
 ## written with the windows and segments, and the read API stitches lanes
 ## with them (lanes.nim). Listing pods needs the right to list pods in every
 ## namespace.
+##
+## Readiness (ready.nim): GET /readyz of the read API answers 200 once the
+## replica has caught up with its peers and scrapes, else 503 and why; the
+## command `ringstore ready` asks it, for a probe. See docs/readiness.md.
 ##
 ## Replica repair (repair.nim) runs when --peers or --peer-dns is given. It
 ## needs --tls-ca, --tls-cert and --tls-key: the same mTLS identity serves our
@@ -30,8 +37,8 @@
 ## window is flushed, and at least every --repair-every seconds. Queued units
 ## are repaired, the newest first, while more than 3 s are left in the step.
 
-import std/[json, monotimes, nativesockets, os, sequtils, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[http, owners, prom, repair, server, store, tls, codec]
+import std/[atomics, json, monotimes, nativesockets, os, sequtils, parseopt, posix, strutils, tables, times, uri]
+import ringstore/[http, owners, prom, ready, repair, server, store, tls, codec]
 
 var stopRequested {.global.} = false
 
@@ -126,6 +133,12 @@ proc run(opts: Table[string, string]) =
                       parseInt(opts.getOrDefault("raw-retention", $(7 * 86400))),
                       parseInt(opts.getOrDefault("retention", $(30 * 86400)))))
   st.maintain(int64(epochTime()))   # seal what an earlier run left
+  let repairing = "peers" in opts or "peer-dns" in opts
+  let readyWindow = parseInt(opts.getOrDefault("ready-window", "600"))
+  var rd = Readiness(startedAt: epochTime(), step: step, repairing: repairing,
+                     grace: float(parseInt(opts.getOrDefault("ready-grace", "180"))))
+  rd.update(epochTime(), 0)
+  readyState.store(int(rd.state(epochTime())))
   if "listen" in opts:
     var th {.global.}: Thread[ServerArgs]
     createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]),
@@ -136,7 +149,6 @@ proc run(opts: Table[string, string]) =
   var listed: seq[(string, string, Owner)]
   let recordOwner = proc (ns, pod: string, o: Owner) = listed.add (ns, pod, o)
   var flushedSince = false           # a window was flushed: plan a pass
-  let repairing = "peers" in opts or "peer-dns" in opts
   let repairEvery = parseInt(opts.getOrDefault("repair-every", "60"))
   var rs: RepairState
   var lastPass = 0.0
@@ -212,11 +224,13 @@ proc run(opts: Table[string, string]) =
         st.flush()
         flushedSince = true
         flushMsMax = max(flushMsMax, int((getMonoTime() - t1).inMilliseconds))
+      var answered = 0
       for n in nodes:
         node = n
         let status = c.get("/api/v1/nodes/" & n & "/proxy/metrics/resource",
                            "text/plain", onLine)
-        if status != 200: inc errors
+        if status != 200: inc errors else: inc answered
+      if answered * 2 > nodes.len: rd.lastRoundOk = epochTime()   # a good round
       roundMsMax = max(roundMsMax, int((getMonoTime() - t0).inMilliseconds))
       inc rounds
     except CatchableError as e:
@@ -240,6 +254,7 @@ proc run(opts: Table[string, string]) =
         " repair_units_checked=", rs.unitsChecked, " repair_units_repaired=", rs.unitsRepaired,
         " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
         " repair_owners_added=", rs.ownersAdded, " repair_errors=", rs.errors,
+        " ready=", int(rd.state(epochTime())) == 0,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
         " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes()
       lastStats = epochTime()
@@ -255,16 +270,21 @@ proc run(opts: Table[string, string]) =
         flushedSince = false
         lastPass = now
         inc rs.passes
+        var everyoneAnswered = true
         try:
           for (h, p) in peerAddrs(opts):
             try:
               rs.plan(st, h & ":" & $p, getter(h, p), int64(now))
             except CatchableError as e:
               inc rs.errors
+              everyoneAnswered = false
               stderr.writeLine "repair: ", h, ":", p, ": ", e.msg
         except CatchableError as e:
           inc rs.errors
+          everyoneAnswered = false
           stderr.writeLine "repair: peers: ", e.msg
+        rd.passDone = true
+        rd.passOk = everyoneAnswered
       while rs.queue.len > 0 and next - epochTime() > 3.0 and not stopRequested:
         let u = rs.queue[0]
         rs.queue.delete(0)
@@ -277,6 +297,11 @@ proc run(opts: Table[string, string]) =
     for p in st.quarantined:
       stderr.writeLine "corrupt file moved aside: ", p, ".bad"
     st.quarantined.setLen 0
+    let wasCaughtUp = rd.caughtUp
+    rd.update(epochTime(), rs.recentQueued(int64(epochTime()), readyWindow, step))
+    if rd.caughtUp and not wasCaughtUp:
+      stderr.writeLine "caught up with the peers after ", int(epochTime() - rd.startedAt), " s"
+    readyState.store(int(rd.state(epochTime())))
     var left = next - epochTime()
     while left > 0 and not stopRequested:
       sleep(int(min(left, 0.5) * 1000))
@@ -319,6 +344,28 @@ proc dump(opts: Table[string, string]) =
     let agg = find(AggNames, opts.getOrDefault("agg", "last"))
     for (sec, val) in history(dir, opts["key"], level, agg): echo sec, " ", val
 
+proc readyCheck(opts: Table[string, string]) =
+  ## For a readiness probe: GET /readyz of a running replica over mTLS with
+  ## the replica's own certificate; the answer is printed, and the exit
+  ## status is 0 only when it is 200 (kubelet cannot present a client
+  ## certificate itself, so the probe is an exec of this command).
+  var c = HttpClient(host: opts.getOrDefault("host", "127.0.0.1"),
+                     port: parseInt(opts["port"]),
+                     serverName: opts.getOrDefault("server-name", "ringstore"),
+                     timeoutMs: 5000)
+  c.tls = newTlsClient(readFile(opts["tls-ca"]), readFile(opts["tls-cert"]),
+                       readFile(opts["tls-key"]))
+  var status = 0
+  try:
+    status = c.get("/readyz", "text/plain", proc (l: openArray[char]) =
+      var s = newString(l.len)
+      for i, ch in l: s[i] = ch
+      echo s)
+  except CatchableError as e:
+    echo "not ready: ", e.msg
+  c.tls.close()
+  quit(if status == 200: 0 else: 1)
+
 proc main() =
   var cmd = ""
   var opts = initTable[string, string]()
@@ -330,6 +377,7 @@ proc main() =
   case cmd
   of "run": run(opts)
   of "dump": dump(opts)
-  else: quit "usage: ringstore run|dump [options] (see the top of src/ringstore.nim)"
+  of "ready": readyCheck(opts)
+  else: quit "usage: ringstore run|dump|ready [options] (see the top of src/ringstore.nim)"
 
 main()
