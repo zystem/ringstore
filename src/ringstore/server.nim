@@ -25,6 +25,7 @@ type ServerArgs* = object
   dir*: string
   caPem*, certPem*, keyPem*: string
   port*: int          ## 0 = a free port chosen by the kernel
+  bindAddr*: string   ## the address to listen on; "" = all IPv4 addresses (0.0.0.0)
 
 var boundPort*: Atomic[int]     ## the port in use, once listening (tests read it)
 var readyState*: Atomic[int]    ## a NotReady value, set by the scraping loop (0 = ready)
@@ -186,7 +187,7 @@ proc serve*(a: ServerArgs) {.thread.} =
   var tlsConn = newTlsClient(a.caPem, a.certPem, a.keyPem)
   let lsock = newSocket()
   lsock.setSockOpt(OptReuseAddr, true)
-  lsock.bindAddr(Port(a.port))
+  lsock.bindAddr(Port(a.port), (if a.bindAddr.len > 0: a.bindAddr else: "0.0.0.0"))
   lsock.listen()
   boundPort.store(int(lsock.getLocalAddr()[1]))
   while true:

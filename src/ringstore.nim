@@ -5,7 +5,7 @@
 ##                  [--cert=FILE --key=FILE] --data=DIR [--step=10]
 ##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
-##                  [--listen=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
+##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
 ##                  [--stats-every=60]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
@@ -42,7 +42,7 @@
 ## window is flushed, and at least every --repair-every seconds. Queued units
 ## are repaired, the newest first, while more than 3 s are left in the step.
 
-import std/[atomics, json, monotimes, nativesockets, os, sequtils, parseopt, posix, strutils, tables, times, uri]
+import std/[atomics, json, monotimes, nativesockets, net, os, sequtils, parseopt, posix, strutils, tables, times, uri]
 import ringstore/[clock, http, owners, prom, ready, repair, server, store, tls, codec]
 
 var stopRequested {.global.} = false
@@ -145,8 +145,14 @@ proc run(opts: Table[string, string]) =
   rd.update(epochTime(), 0)
   readyState.store(int(rd.state(epochTime())))
   if "listen" in opts:
+    let bindTo = opts.getOrDefault("bind", "")
+    if bindTo.len > 0:
+      try:
+        if parseIpAddress(bindTo).family != IPv4: raise newException(ValueError, "not IPv4")
+      except ValueError:
+        quit "--bind must be an IPv4 address, got: " & bindTo
     var th {.global.}: Thread[ServerArgs]
-    createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]),
+    createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]), bindAddr: bindTo,
       caPem: readFile(opts["tls-ca"]), certPem: readFile(opts["tls-cert"]),
       keyPem: readFile(opts["tls-key"])))
   var podsAt = 0.0
