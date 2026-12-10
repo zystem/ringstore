@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""A stand-in for the API server's node proxy with 6 nodes and PODS pods of one container each:
+series = 6*2 + PODS*4 (5000 with PODS=1247). Usage: mock_api.py PORT PKI_DIR PODS"""
+import http.server
+import json
+import random
+import ssl
+import sys
+import time
+import urllib.parse
+
+port, pki, pods = int(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+NODES = [f"node-{i}" for i in range(6)]
+t0 = time.time()
+rnd = random.Random(1)
+base_mem = [rnd.randint(10_000_000, 400_000_000) for _ in range(pods)]
+
+
+def pod(i):
+    return f"ns-{i % 20}", f"pod-{i:04d}", NODES[i % 6]
+
+
+def metrics(node):
+    el = time.time() - t0
+    ts = int(time.time() * 1000)
+    out = [f"node_cpu_usage_seconds_total {el * 0.8:.3f} {ts}",
+           f"node_memory_working_set_bytes {2e9 + el * 1000:.0f} {ts}"]
+    for i in range(pods):
+        ns, p, n = pod(i)
+        if n != node:
+            continue
+        lab = f'namespace="{ns}",pod="{p}"'
+        cpu = el * (0.01 + (i % 7) * 0.003)
+        mem = base_mem[i] + int(el * (i % 5) * 100)
+        out.append(f'container_cpu_usage_seconds_total{{container="c",{lab}}} {cpu:.4f} {ts}')
+        out.append(f'container_memory_working_set_bytes{{container="c",{lab}}} {mem} {ts}')
+        out.append(f'pod_cpu_usage_seconds_total{{{lab}}} {cpu:.4f} {ts}')
+        out.append(f'pod_memory_working_set_bytes{{{lab}}} {mem} {ts}')
+    return ("\n".join(out) + "\n").encode()
+
+
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, body, ctype):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        if u.path == "/api/v1/nodes":
+            items = [{"metadata": {"name": n}} for n in NODES]
+            return self.reply(json.dumps({"items": items, "metadata": {}}).encode(), "application/json")
+        if u.path.startswith("/api/v1/nodes/") and u.path.endswith("/proxy/metrics/resource"):
+            return self.reply(metrics(u.path.split("/")[4]), "text/plain")
+        if u.path == "/api/v1/pods":
+            lim = int(q.get("limit", ["10"])[0])
+            start = int(q["continue"][0]) if "continue" in q else 0
+            items = []
+            for i in range(start, min(start + lim, pods)):
+                ns, p, _ = pod(i)
+                items.append({"metadata": {"name": p, "namespace": ns, "ownerReferences": [
+                    {"kind": "StatefulSet", "name": f"app-{i % 50}", "controller": True}]}})
+            nxt = start + lim
+            meta = {"continue": str(nxt)} if nxt < pods else {}
+            return self.reply(json.dumps({"items": items, "metadata": meta}).encode(), "application/json")
+        self.send_error(404)
+
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(f"{pki}/kube.pem", f"{pki}/kube.key")
+srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+print("mock api on", port, "series", 12 + 4 * pods, flush=True)
+srv.serve_forever()

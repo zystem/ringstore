@@ -15,6 +15,7 @@ type
     host*: string
     port*: int
     serverName*: string
+    tokenFile*: string  ## a file with a bearer token, read at every request; "" = none
     buf: array[ReadBuf, byte]
     pos, len: int
     requests*: int
@@ -50,6 +51,19 @@ proc ensureOpen(c: var HttpClient) =
     c.len = 0
     inc c.connects
 
+proc requestText*(c: HttpClient, path, accept: string): string =
+  ## The request as it goes on the wire. With `tokenFile` set, the file is read
+  ## for every request (a Pod's token is replaced by the kubelet before it
+  ## expires) and sent as a bearer token.
+  var auth = ""
+  if c.tokenFile.len > 0:
+    let token = readFile(c.tokenFile).strip()
+    if token.len == 0 or '\n' in token or '\r' in token:
+      raise newException(HttpError, "the token file " & c.tokenFile & " holds no single-line token")
+    auth = "\r\nAuthorization: Bearer " & token
+  "GET " & path & " HTTP/1.1\r\nHost: " & c.serverName & auth &
+    "\r\nAccept: " & accept & "\r\nUser-Agent: ringstore/0.0\r\n\r\n"
+
 proc get*(c: var HttpClient, path, accept: string,
           onLine: proc (line: openArray[char]) {.closure.},
           maxLine = 64 * 1024): int =
@@ -57,8 +71,7 @@ proc get*(c: var HttpClient, path, accept: string,
   ## Returns the HTTP status. Any error closes the connection.
   try:
     c.ensureOpen()
-    c.tls.write("GET " & path & " HTTP/1.1\r\nHost: " & c.serverName &
-                "\r\nAccept: " & accept & "\r\nUser-Agent: ringstore/0.0\r\n\r\n")
+    c.tls.write(c.requestText(path, accept))
     inc c.requests
     var line = newStringOfCap(256)
     c.readLineRaw(line)

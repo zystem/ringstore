@@ -4,7 +4,7 @@
 ## are made with `openssl` in a temporary directory (testpki.nim).
 ## Results: build/t_repair.xml (JUnit).
 
-import std/[atomics, os, sequtils, streams, strutils, tables, unittest, uri]
+import std/[atomics, os, sequtils, sets, streams, strutils, tables, unittest, uri]
 import ringstore/[http, lanes, owners, repair, server, store, tls]
 import testpki
 
@@ -230,6 +230,59 @@ suite "repair, direct":
       st.repairUnit(liar, span0, 720, filled, added, owned)
     check filled == 0
     st.close()
+
+  test "a unit that does not fit in a step is sealed once, after its last patch":
+    let pods = toSeq(1 .. 430).mapIt("p" & $it)       # 2 fetch requests of FetchBatch = 400
+    removeDir(dirA)
+    removeDir(dirB)
+    fill(dirA, pods, proc (pod: string, o: int64): bool = o < 100 or o >= 200, 0.0, owned = false)
+    fill(dirB, pods, proc (pod: string, o: int64): bool = true, 1000.0, owned = false)
+    let honest = direct(dirB)
+    var fetches = 0
+    let tight: Getter = proc (path: string, onLine: LineProc): int =
+      if path.startsWith("/v1/repair/fetch"):
+        inc fetches
+        if fetches == 2: raise newException(StepOutOfTime, "no time left in this step")
+      honest(path, onLine)
+    var st = newStore(dirA, ws, levels)
+    var r: RepairState
+    let u: Unit = ("peer", span0, 720, 0'u64)
+    let sealedBefore = st.sealedSpans
+    expect StepOutOfTime:
+      r.work(st, u, tight, nowS)
+    check span0 in st.hold
+    st.maintain(nowS)                                 # a flush in between
+    check st.sealedSpans == sealedBefore              # the patch of the first batch waits
+    check toSeq(walkFiles(dirA / "l0" / ("w-" & $span0 & "-*.rw"))).len == 1
+    r.work(st, u, honest, nowS)                       # the next step: the rest
+    check span0 notin st.hold
+    check st.sealedSpans == sealedBefore + 1          # sealed once
+    check toSeq(walkFiles(dirA / "l0" / ("w-" & $span0 & "-*.rw"))).len == 0
+    check st.writeErrors == 0
+    st.close()
+    for p in [pods[0], pods[399], pods[400], pods[429]]:
+      check history(dirA, key(p), fromS = span0 * 10, toS = (span1 - 1) * 10).len == 720
+
+  test "a fetch reads only the series asked for":
+    setupPair()
+    var all: seq[string]
+    presenceLines(dirB, 0, span0, 720, proc (l: string) {.gcsafe.} =
+      {.cast(gcsafe).}: (if not l.startsWith("owner"): all.add l.split(' ')[0]))
+    check all.len == 3
+    var got: seq[string]
+    fetchLines(dirB, 0, span0, 720, [fromHex[uint64](all[1])], proc (l: string) {.gcsafe.} =
+      {.cast(gcsafe).}: got.add l)
+    check got.len == 1 and got[0].startsWith(all[1] & " ")
+    got.setLen 0
+    fetchLines(dirB, 0, span0, 720, [1'u64, 2'u64], proc (l: string) {.gcsafe.} =
+      {.cast(gcsafe).}: got.add l)
+    check got.len == 0
+
+  test "a fetch of FetchBatch series fits in the header limit of the server":
+    let q = "GET /v1/repair/fetch?level=0&first=9223372036854775807&slots=1024&keys=" &
+            toSeq(1 .. FetchBatch).mapIt(hex16(uint64(it))).join(",") &
+            " HTTP/1.1\r\nHost: ringstore\r\nAccept: text/plain\r\nConnection: close\r\n\r\n"
+    check q.len < 8192 - 512                  # MaxHeader of server.nim, with room to spare
 
   test "a segment that cannot be read is never replaced by a patch":
     setupPair()

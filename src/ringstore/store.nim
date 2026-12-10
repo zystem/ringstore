@@ -82,6 +82,7 @@ type
     owners: OwnerTable          ## pod -> owner, as last listed
     scrubAt: string             ## the path `scrub` checked last
     quarantined*: seq[string]   ## paths moved aside; the caller logs and clears
+    hold*: HashSet[int64]       ## level-0 spans that `maintain` leaves alone: a repair of them is not finished
     late*, added*, dropped*, flushes*, sealedSpans*, writeErrors*,
       deletedSegments*, corruptFiles*, verifiedFiles*: int
     bytesWritten*, bytesVerified*: int64
@@ -849,6 +850,7 @@ proc maintain*(s: var Store, nowSeconds: int64) =
     for (k, first, path) in tableFiles(levelDir(s.dir, li)):
       let sp = spanStart(lv.spanSlots, first)
       if k == 'w' and sp < current:
+        if li == 0 and sp in s.hold: continue   # seal once, after the last patch
         bySpan.mgetOrPut(sp, @[]).add path
       elif k == 's' and lv.retentionSpans > 0 and first < keepFrom:
         removeFile(path)
@@ -1060,12 +1062,16 @@ proc rangeFiles(dir: string, level: int, first: int64, slots: int): seq[TableFil
     raise
 
 proc mergeRange*(dir: string, level: int, first: int64, slots: int,
-                 onSeries: SeriesProc, owners: var OwnerTable) =
+                 onSeries: SeriesProc, owners: var OwnerTable,
+                 only: HashSet[uint64] = initHashSet[uint64](), filtered = false) =
   ## Every series with a slot in [first, first + slots) of a level, merged
   ## over the files that hold the range (a later file wins per slot), one
   ## series at a time in key-hash order, with `present` cut to the range;
   ## and the union of their owner tables. Level 0 only (one block per
-  ## entry). Raises CorruptFile (with the file) on a file that fails a check.
+  ## entry). With `filtered`, only the series of `only` are read and
+  ## decoded; the others are skipped by their index entry (a fetch of 100
+  ## series of 5 000 must not decompress all of them). Raises CorruptFile
+  ## (with the file) on a file that fails a check.
   doAssert level == 0
   var cursors: seq[Cursor]
   let files = rangeFiles(dir, level, first, slots)
@@ -1082,6 +1088,10 @@ proc mergeRange*(dir: string, level: int, first: int64, slots: int,
   var vals = newSeq[float64](slots)
   var h: uint64
   while cursors.minHash(h):
+    if filtered and h notin only:
+      for c in cursors.mitems:
+        if not c.done and c.cur.hash == h: c.advance()
+      continue
     for i in 0 ..< slots: has[i] = false
     var any = false
     var key = ""

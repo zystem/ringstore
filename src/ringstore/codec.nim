@@ -12,17 +12,31 @@ const MaxSlots* = 1024
 
 # ---------------------------------------------------------------- zstd
 
-const zstdLib = "libzstd.so.1"
-proc ZSTD_isError(code: csize_t): cuint {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_createCCtx(): pointer {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_createDCtx(): pointer {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_compressCCtx(c: pointer, dst: pointer, cap: csize_t, src: pointer,
-                       n: csize_t, level: cint): csize_t {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_decompressDCtx(d: pointer, dst: pointer, cap: csize_t, src: pointer,
-                         n: csize_t): csize_t {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_compressBound(n: csize_t): csize_t {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_sizeof_CCtx*(c: pointer): csize_t {.importc, dynlib: zstdLib, cdecl.}
-proc ZSTD_sizeof_DCtx*(d: pointer): csize_t {.importc, dynlib: zstdLib, cdecl.}
+when defined(zstdStatic):
+  ## linked in from libzstd.a (tools/static.py), no shared library needed
+  proc ZSTD_isError(code: csize_t): cuint {.importc, cdecl.}
+  proc ZSTD_createCCtx(): pointer {.importc, cdecl.}
+  proc ZSTD_createDCtx(): pointer {.importc, cdecl.}
+  proc ZSTD_compressCCtx(c: pointer, dst: pointer, cap: csize_t, src: pointer,
+                         n: csize_t, level: cint): csize_t {.importc, cdecl.}
+  proc ZSTD_decompressDCtx(d: pointer, dst: pointer, cap: csize_t, src: pointer,
+                           n: csize_t): csize_t {.importc, cdecl.}
+  proc ZSTD_compressBound(n: csize_t): csize_t {.importc, cdecl.}
+  proc ZSTD_sizeof_CCtx*(c: pointer): csize_t {.importc, cdecl.}
+  proc ZSTD_sizeof_DCtx*(d: pointer): csize_t {.importc, cdecl.}
+
+else:
+  const zstdLib = "libzstd.so.1"
+  proc ZSTD_isError(code: csize_t): cuint {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_createCCtx(): pointer {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_createDCtx(): pointer {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_compressCCtx(c: pointer, dst: pointer, cap: csize_t, src: pointer,
+                         n: csize_t, level: cint): csize_t {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_decompressDCtx(d: pointer, dst: pointer, cap: csize_t, src: pointer,
+                           n: csize_t): csize_t {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_compressBound(n: csize_t): csize_t {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_sizeof_CCtx*(c: pointer): csize_t {.importc, dynlib: zstdLib, cdecl.}
+  proc ZSTD_sizeof_DCtx*(d: pointer): csize_t {.importc, dynlib: zstdLib, cdecl.}
 
 var cctx {.threadvar.}: pointer   # one pair of zstd contexts per thread
 var dctx {.threadvar.}: pointer

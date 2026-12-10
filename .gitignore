@@ -3,3 +3,4 @@ build/
 nimcache/
 *.xml
 secrets/
+__pycache__/
