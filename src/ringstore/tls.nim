@@ -20,6 +20,7 @@ proc rs_tls_set_identity(t: RsTls; cert: ptr byte; certLen: csize_t;
 proc rs_tls_start(t: RsTls; fd: cint; serverName: cstring): cint
 proc rs_tls_accept(t: RsTls; fd: cint): cint
 proc rs_tls_peer_verified(t: RsTls): cint
+proc rs_tls_peer_cn(t: RsTls; outp: cstring; cap: csize_t): cint
 proc rs_tls_last_error(t: RsTls): cint
 proc rs_tls_version(t: RsTls): cuint
 proc rs_tls_write(t: RsTls; buf: ptr byte; len: csize_t): cint
@@ -102,6 +103,15 @@ proc peerVerified*(c: TlsClient): bool =
   ## Server side, after the first read: the client presented a certificate
   ## that chains to our CA.
   rs_tls_peer_verified(c.raw) == 1
+
+proc peerCommonName*(c: TlsClient): string =
+  ## Server side, after `peerVerified`: the common name (CN) of the client
+  ## certificate; "" when it has none.
+  var buf = newString(64)
+  let n = rs_tls_peer_cn(c.raw, buf.cstring, csize_t(buf.len))
+  if n < 0: return ""
+  buf.setLen n
+  buf
 
 proc version*(c: TlsClient): string =
   case rs_tls_version(c.raw)

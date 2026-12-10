@@ -1,5 +1,6 @@
 # A StatefulSet of 3 replicas, as it was run on 2026-12-10 (docs/deploy.md).
-# Set the image, and create the namespace and the Secret ringstore-tls first.
+# Set the image, and create the namespace and the Secrets ringstore-tls and
+# ringstore-api-tls first (docs/metrics-api.md says what is in the second).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -49,6 +50,20 @@ spec:
     - name: https
       port: 8443
 ---
+# The metrics.k8s.io API: the aggregator reaches the ready replicas here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ringstore-api
+  namespace: ringstore-test
+spec:
+  selector:
+    app: ringstore
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8444
+---
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -88,6 +103,10 @@ spec:
             - --tls-key=/tls/tls.key
             - --peer-dns=ringstore.ringstore-test.svc.cluster.local:8443
             - --stats-every=30
+            - --api-port=8444
+            - --api-client-ca=/api-tls/ca.pem
+            - --api-cert=/api-tls/tls.crt
+            - --api-key=/api-tls/tls.key
           env:
             - name: POD_IP
               valueFrom:
@@ -109,9 +128,13 @@ spec:
           volumeMounts:
             - {name: data, mountPath: /data}
             - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: api-tls, mountPath: /api-tls, readOnly: true}
       volumes:
         - name: data
           emptyDir: {sizeLimit: 512Mi}
         - name: tls
           secret:
             secretName: ringstore-tls
+        - name: api-tls
+          secret:
+            secretName: ringstore-api-tls

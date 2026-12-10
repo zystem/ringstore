@@ -33,6 +33,8 @@ typedef struct {
     br_x509_minimal_context xc;
     br_sslio_context ioc;
     br_x509_trust_anchor ta;
+    br_name_element cn_elt;      /* the client certificate's common name */
+    char cn[64];
     br_x509_certificate chain;
     br_ec_private_key key;
     int fd;
@@ -208,6 +210,11 @@ int rs_tls_accept(rs_tls *t, int fd) {
     /* client certificates: validated against our one trust anchor */
     br_x509_minimal_init_full(&t->xc, &t->ta, 1);
     br_ssl_engine_set_x509(t->eng, &t->xc.vtable);
+    t->cn_elt.oid = (const unsigned char *)"\x03\x55\x04\x03";   /* id-at-commonName */
+    t->cn_elt.buf = t->cn;
+    t->cn_elt.len = sizeof t->cn;
+    t->cn_elt.status = 0;
+    br_x509_minimal_set_name_elements(&t->xc, &t->cn_elt, 1);
     br_ssl_server_set_trust_anchor_names_alt(&t->u.sc, &t->ta, 1);
     /* the "full" server profiles install no signature verifiers; the
      * client's CertificateVerify needs them */
@@ -230,6 +237,17 @@ int rs_tls_peer_verified(rs_tls *t) {
     unsigned usages = 0;
     const br_x509_pkey *pk = (*x)->get_pkey(x, &usages);
     return pk != NULL;
+}
+
+/* After rs_tls_peer_verified: the common name of the client certificate
+ * copied to out (NUL ended, at most cap bytes). Its length, or -1 when the
+ * certificate has none or it does not fit. */
+int rs_tls_peer_cn(rs_tls *t, char *out, size_t cap) {
+    if (t->cn_elt.status != 1) return -1;
+    size_t n = strlen(t->cn);
+    if (n + 1 > cap) return -1;
+    memcpy(out, t->cn, n + 1);
+    return (int)n;
 }
 
 int rs_tls_last_error(rs_tls *t) { return br_ssl_engine_last_error(t->eng); }
