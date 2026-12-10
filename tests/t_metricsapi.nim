@@ -4,7 +4,7 @@
 ## certificates are made with `openssl` (testpki.nim). The JSON is parsed,
 ## not matched as text. Results: build/t_metricsapi.xml (JUnit).
 
-import std/[atomics, json, os, streams, times, unittest, uri]
+import std/[atomics, json, os, streams, strutils, tables, times, unittest, uri]
 import ringstore/[http, metricsapi, server, snapshot, tls]
 import testpki
 
@@ -127,10 +127,12 @@ init(shared)
 shared.record(k("ncpu", "n1", "", "", ""), t0, 100.0)
 shared.record(k("ncpu", "n1", "", "", ""), t1, 101.0)
 shared.record(k("nmem", "n1", "", "", ""), t1, 4096000.0)
-for (ns, pod) in [("a", "p1"), ("b", "p2"), ("b", "p3")]:
+for (ns, pod) in [("a", "p1"), ("b", "p2"), ("b", "p3"), ("c", "p4")]:   # p4 is in no listing
   shared.record(k("ccpu", "n1", ns, pod, "c"), t0, 1.0)
   shared.record(k("ccpu", "n1", ns, pod, "c"), t1, 1.5)
   shared.record(k("cmem", "n1", ns, pod, "c"), t1, 2048000.0)
+
+shared.setLabels({"a\x1fp1": "app=web\n", "b\x1fp2": "app=web\ntier=x\n", "b\x1fp3": "app=db\n"}.toTable)
 
 var th: Thread[ApiArgs]
 createThread(th, serveApi, ApiArgs(caPem: pem("frontca.pem"), certPem: pem("apisrv.pem"),
@@ -168,7 +170,7 @@ suite "listener":
     check nodes["items"].len == 1 and nodes["items"][0]["usage"]["cpu"].getStr == "100000000n"
     var c2 = client("serverca.pem", "front-proxy-client")
     let (s2, pods) = c2.ask("/apis/metrics.k8s.io/v1beta1/pods")
-    check s2 == 200 and pods["kind"].getStr == "PodMetricsList" and pods["items"].len == 3
+    check s2 == 200 and pods["kind"].getStr == "PodMetricsList" and pods["items"].len == 4
     var c3 = client("serverca.pem", "front-proxy-client")
     let (s3, inB) = c3.ask("/apis/metrics.k8s.io/v1beta1/namespaces/b/pods")
     check s3 == 200 and inB["items"].len == 2
@@ -189,11 +191,35 @@ suite "listener":
     let (s2, j2) = c2.ask("/apis/metrics.k8s.io/v1beta1/nodes/nope")
     check s2 == 404 and j2["code"].getInt == 404
     var c3 = client("serverca.pem", "front-proxy-client")
-    let (s3, j3) = c3.ask("/apis/metrics.k8s.io/v1beta1/pods?labelSelector=" & encodeUrl("app=x"))
-    check s3 == 400 and j3["reason"].getStr == "BadRequest"
+    let (s3, j3) = c3.ask("/apis/metrics.k8s.io/v1beta1/pods?labelSelector=" & encodeUrl("app=web,!"))
+    check s3 == 400 and j3["reason"].getStr == "BadRequest" and "unable to parse" in j3["message"].getStr
+    var c5 = client("serverca.pem", "front-proxy-client")
+    let (s5, j5) = c5.ask("/apis/metrics.k8s.io/v1beta1/nodes?labelSelector=" & encodeUrl("app=x"))
+    check s5 == 400 and "nodes" in j5["message"].getStr
+    var c6 = client("serverca.pem", "front-proxy-client")
+    let (s6, j6) = c6.ask("/apis/metrics.k8s.io/v1beta1/pods?fieldSelector=" & encodeUrl("metadata.name=p1"))
+    check s6 == 400 and "field selectors" in j6["message"].getStr
     var c4 = client("serverca.pem", "front-proxy-client")
     let (s4, j4) = c4.ask("/v1/series")
     check s4 == 404 and j4["kind"].getStr == "Status"
+
+  test "label selectors choose the pods; a pod in no listing is left out when there is a selector":
+    proc names(path: string): seq[string] =
+      var c = client("serverca.pem", "front-proxy-client")
+      let (s, j) = c.ask(path)
+      doAssert s == 200, path
+      for it in j["items"]: result.add it["metadata"]["name"].getStr
+    const base = "/apis/metrics.k8s.io/v1beta1"
+    check names(base & "/pods") == @["p1", "p2", "p3", "p4"]                    # no selector: all
+    check names(base & "/pods?labelSelector=" & encodeUrl("app=web")) == @["p1", "p2"]
+    check names(base & "/namespaces/b/pods?labelSelector=" & encodeUrl("app=web,tier=x")) == @["p2"]
+    check names(base & "/pods?labelSelector=" & encodeUrl("app notin (web)")) == @["p3"]
+    check names(base & "/pods?labelSelector=" & encodeUrl("tier")) == @["p2"]
+    check names(base & "/pods?labelSelector=" & encodeUrl("!tier")) == @["p1", "p3"]
+    check names(base & "/pods?labelSelector=" & encodeUrl("app in (web,db)")) == @["p1", "p2", "p3"]
+    check names(base & "/namespaces/c/pods?labelSelector=" & encodeUrl("app!=x")) == newSeq[string]()
+    check names(base & "/namespaces/c/pods") == @["p4"]
+    check names(base & "/pods?labelSelector=") == @["p1", "p2", "p3", "p4"]
 
   test "a client from the right CA with a name that is not allowed gets 403":
     var c = client("serverca.pem", "someone-else")

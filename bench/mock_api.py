@@ -66,7 +66,10 @@ class H(http.server.BaseHTTPRequestHandler):
             items = []
             for i in range(start, min(start + lim, pods)):
                 ns, p, _ = pod(i)
-                items.append({"metadata": {"name": p, "namespace": ns, "ownerReferences": [
+                items.append({"metadata": {"name": p, "namespace": ns, "labels": {
+                    "app.kubernetes.io/name": f"app-{i % 50}", "app.kubernetes.io/instance": f"release-{i % 50}",
+                    "controller-revision-hash": f"app-{i % 50}-{i * 7919 % 100000:05d}", "tier": "backend",
+                    "team": "platform"}, "ownerReferences": [
                     {"kind": "StatefulSet", "name": f"app-{i % 50}", "controller": True}]}})
             nxt = start + lim
             meta = {"continue": str(nxt)} if nxt < pods else {}

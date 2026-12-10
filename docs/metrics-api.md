@@ -4,11 +4,11 @@ Kind: reference (what it answers, the settings) with the steps to register
 it. What was run is at the end.
 
 ringstore can answer the `metrics.k8s.io/v1beta1` API that `kubectl top`
-reads, so that it can take the place of metrics-server for that. It answers
-`nodes` and `pods` (list and get). It does not need anything the store does
-not have, except one thing: **label selectors are not supported**, so the
-Horizontal Pod Autoscaler, which asks for the pods of a workload by label,
-cannot use it yet (see "Not supported").
+and the Horizontal Pod Autoscaler read, so that it can take the place of
+metrics-server for them. It answers `nodes` and `pods` (list and get), and
+`pods` with a **label selector** (`?labelSelector=`), which is what the HPA
+asks with. The API is off unless `--api-port` is given, and then nothing of
+it (no thread, no snapshot, no labels) takes memory.
 
 ## How it works
 
@@ -28,6 +28,17 @@ cannot use it yet (see "Not supported").
   a newer time counts). The answer's `window` is that time, for example
   `15.5s`. **Memory** is the last working set, in `Ki`. A pod is the list of
   its containers.
+- **Labels of pods** come from the listing of pods that the replicas already
+  make for the owners (every 300 s, and within 30 s when a scraped pod is in
+  no listing yet): the same answer holds the labels, so there is no extra
+  request. They are kept in memory only, one string per live pod, and only
+  when `--api-port` is given. A label that changes on a living pod is seen
+  up to 300 s later; the labels of a new pod, within 30 s.
+- **Selectors** are the forms Kubernetes writes (selector.nim): `a=b`,
+  `a==b`, `a!=b` (also true when `a` is absent), `a`, `!a`, `a in (x,y)`,
+  `a notin (x,y)`, joined by commas. A pod that is in no listing yet is left
+  out of an answer that has a selector (its labels are not known); without a
+  selector it is in.
 - Left out of an answer: a series whose last value is older than
   `--api-max-age`, a counter that went back (a restart), a series with one
   value only, a container that has only the CPU or only the memory, and a
@@ -72,9 +83,8 @@ handshake; one from the right CA with another name gets `403`.
 
 ## Not supported
 
-- **Label and field selectors** (`?labelSelector=...`) get `400` with a
-  message. ringstore keeps the owner of each pod, not its labels. `kubectl
-  top pods -l app=x` and the HPA need them.
+- `<` and `>` in a selector, and a selector on `nodes` (ringstore keeps no
+  node labels): `400` with a message. A **field selector** is `400` too.
 - Only JSON; no protobuf, no `Table` format, no `watch`.
 - No OpenAPI document (`/openapi/v2` answers `404`).
 
@@ -116,14 +126,47 @@ and the Secret's `ca.pem` was the cluster's own `requestheader-client-ca-file`
 |---|---|
 | the first try, with a CA of my test as `--api-client-ca` | `Available: False`, "tls: unknown certificate authority": the aggregator's client certificate was refused, as it must be |
 | the second try, with the cluster's requestheader CA, name `front-proxy-client` (the default) | `Available` at once; `kubectl get --raw /apis/metrics.k8s.io/v1beta1` and `kubectl top nodes` showed the 6 nodes; `kubectl top pods -n kube-system` and `kubectl top pods -A` (81 rows) answered |
-| `kubectl top pods -l ...` | `Error from server (BadRequest): label and field selectors are not supported (ringstore has no pod labels)` |
+| `kubectl top pods -l ...` (that day's version, before the labels) | `Error from server (BadRequest): label and field selectors are not supported (ringstore has no pod labels)` |
 | after | the APIService is metrics-server's again, `Available: True` |
 
 The answers of the second try came from ringstore (the message of the
 selector is its own); the values were not compared with metrics-server's in
 that run, they were in the one above.
 
-**Not run:** the HPA (not supported, and the cluster has none); a long run;
+**Labels and selectors (2026-12-11).** `tests/t_selector.nim` (9 cases: every
+form, absent labels, a key matched whole, empty values, what is refused)
+and `tests/t_metricsapi.nim` (11 cases, with the selector through the
+listener: `app=web`, `app=web,tier=x` in a namespace, `app notin (web)`, `tier`,
+`!tier`, `app in (web,db)`, a pod in no listing, a bad selector, a selector
+on nodes, a field selector).
+
+Memory of one replica on the stand-in API of `bench/mock_api.py` (5 000
+series, 1 247 pods with 5 labels each), 130 s, glibc build:
+
+| | resident peak |
+|---|---|
+| without `--api-port` | 6.8 MiB (no label is read or kept) |
+| with `--api-port` | 7.6 MiB (the thread, the snapshot and the labels together) |
+
+**The HPA on the home cluster (2026-12-11).** The APIService was pointed at
+ringstore for a few minutes again and put back (`insecureSkipTLSVerify:
+true`, `Available: True`; the test namespaces and the cluster role were
+deleted). A Deployment `burn` of 2 pods (busybox, a loop, request 50m, limit
+200m) ran for 90 s first; then the APIService was switched and the HPA (CPU
+50 per cent of the request, 2 to 4 replicas) was created after it.
+
+| Check | Result |
+|---|---|
+| that ringstore answered, not metrics-server | a field selector got `400 field selectors are not supported`, which ringstore says and metrics-server does not |
+| `kubectl top pods -n hpa-test -l app=burn` | the 2 pods, 201m and 200m |
+| the HPA | at 20 s: 2 replicas, desired 4, CPU 402 per cent (200m of 50m is 400); at 30 s: 4 replicas. Conditions `ScalingActive: ValidMetricFound`, `ScalingLimited: TooManyReplicas` (4 is the maximum) |
+
+A first try of this check was dropped: the HPA was created before the
+switch and scaled the Deployment on metrics-server's numbers, so it proved
+nothing about ringstore. Only one HPA, one run; no scale down was watched.
+
+**Not run:** several HPAs at once (the listener answers one connection at a
+time and opens a new TLS session for each request); scale down; a long run;
 several clients at once (the listener answers one connection at a time);
 the static build under the tests (it ran in the cluster); a rotation of the
 certificates (a replica reads them at start).

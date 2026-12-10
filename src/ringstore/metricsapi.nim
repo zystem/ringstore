@@ -11,7 +11,7 @@
 ## one value only. See docs/metrics-api.md.
 
 import std/[algorithm, strutils, tables, times]
-import snapshot
+import snapshot, selector
 
 const
   Group* = "metrics.k8s.io"
@@ -176,3 +176,12 @@ const
     Group & "/" & Version & "\",\"resources\":[" &
     "{\"name\":\"nodes\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"NodeMetrics\",\"verbs\":[\"get\",\"list\"]}," &
     "{\"name\":\"pods\",\"singularName\":\"\",\"namespaced\":true,\"kind\":\"PodMetrics\",\"verbs\":[\"get\",\"list\"]}]}"
+
+proc selectPods*(s: var Snapshot, sel: Selector, pods: seq[PodUse]): seq[PodUse] =
+  ## The pods whose labels match. A pod no listing has is left out (its
+  ## labels are not known, so the selector cannot be answered for it).
+  if sel.len == 0: return pods
+  var labels = ""
+  for p in pods:
+    if s.podLabels(p.ns, p.pod, labels) and sel.matches(labels):
+      result.add p
