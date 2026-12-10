@@ -19,6 +19,8 @@ type
     lock: Lock
     index: Table[string, int]
     items: seq[Entry]
+    labels: Table[string, string]   ## "namespace \x1f pod" -> packed labels (selector.nim); only when the API is on
+    labelsSet: bool                 ## a listing of pods has been stored
 
 var shared*: Snapshot            ## the one the scraping loop writes and the metrics API reads
 
@@ -26,6 +28,7 @@ proc init*(s: var Snapshot) =
   initLock(s.lock)
   s.index = initTable[string, int]()
   s.items = @[]
+  s.labels = initTable[string, string]()
 
 proc wanted(key: string): bool =
   key.len > 4 and key[4] == '\x1f' and
@@ -69,3 +72,21 @@ proc copyAll*(s: var Snapshot): seq[Entry] =
 proc len*(s: var Snapshot): int =
   withLock s.lock:
     result = s.items.len
+
+# ---------------------------------------------------------------- labels of pods
+
+proc setLabels*(s: var Snapshot, labels: sink Table[string, string]) =
+  ## Replaces the labels of all pods with a complete listing's.
+  withLock s.lock:
+    s.labels = labels
+    s.labelsSet = true
+
+proc podLabels*(s: var Snapshot, ns, pod: string, labels: var string): bool =
+  ## The packed labels of a pod; false when no listing has the pod.
+  withLock s.lock:
+    result = s.labels.hasKey(ns & '\x1f' & pod)
+    if result: labels = s.labels[ns & '\x1f' & pod]
+
+proc knowsPod*(s: var Snapshot, ns, pod: string): bool =
+  withLock s.lock:
+    result = s.labels.hasKey(ns & '\x1f' & pod)

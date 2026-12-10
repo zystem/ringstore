@@ -30,8 +30,9 @@
 ## aggregator's client certificate (requestheader-client-ca-file of the
 ## cluster), --api-cert and --api-key the server certificate the APIService
 ## trusts. Only clients whose certificate has one of --api-allowed-names as
-## its common name are answered. The last two values of each series are kept
-## in memory for it (snapshot.nim).
+## its common name are answered. The last two values of each series and the
+## labels of the pods of the last listing (for ?labelSelector=) are kept in
+## memory for it (snapshot.nim), and only when --api-port is given.
 ##
 ## Our clock is checked against the cluster's, by the Date header of the API
 ## server's responses (clock.nim): when it differs by more than
@@ -91,7 +92,8 @@ proc giveBack() =
   ## The pages are freed, but glibc keeps the memory; hand it back.
   when declared(mallocTrim): discard mallocTrim(0)
 
-proc listPods(c: var HttpClient, each: proc (ns, pod: string, o: Owner)) =
+proc listPods(c: var HttpClient, withLabels: bool,
+              each: proc (ns, pod: string, o: Owner, labels: string)) =
   ## Every pod's metadata, page by page, so a page is all that is in memory.
   var cont = ""
   while true:
@@ -107,7 +109,10 @@ proc listPods(c: var HttpClient, each: proc (ns, pod: string, o: Owner)) =
     let j = parseJson(body)
     for item in j{"items"}.getElems:
       let md = item{"metadata"}
-      each(md{"namespace"}.getStr, md{"name"}.getStr, ownerOf(md))
+      var labels = ""
+      if withLabels and md{"labels"}.kind == JObject:
+        for k, v in md["labels"].pairs: labels.add k & "=" & v.getStr & "\n"
+      each(md{"namespace"}.getStr, md{"name"}.getStr, ownerOf(md), labels)
     cont = j{"metadata", "continue"}.getStr
     if cont.len == 0: break
 
@@ -182,7 +187,10 @@ proc run(opts: Table[string, string]) =
   var podsAt = 0.0
   var needPods = true
   var listed: seq[(string, string, Owner)]
-  let recordOwner = proc (ns, pod: string, o: Owner) = listed.add (ns, pod, o)
+  var podLabels: Table[string, string]   ## filled only when the metrics API is on
+  let recordOwner = proc (ns, pod: string, o: Owner, labels: string) =
+    listed.add (ns, pod, o)
+    if apiOn: podLabels[podKey(ns, pod)] = labels
   var flushedSince = false           # a window was flushed: plan a pass
   let repairEvery = parseInt(opts.getOrDefault("repair-every", "60"))
   var rs: RepairState
@@ -238,7 +246,8 @@ proc run(opts: Table[string, string]) =
         if apiOn:
           shared.record(key, (if s.tsMs > 0: s.tsMs else: roundSlot * step * 1000), s.value)
         inc samples
-      if s.kind == kPodCpu and not needPods and not st.knowsOwner(s.namespace, s.pod):
+      if s.kind == kPodCpu and not needPods and
+          (not st.knowsOwner(s.namespace, s.pod) or (apiOn and not shared.knowsPod(s.namespace, s.pod))):
         needPods = true
   while not stopRequested:
     let now = epochTime()
@@ -252,12 +261,14 @@ proc run(opts: Table[string, string]) =
         needPods = false
         listed.setLen 0
         try:
-          listPods(c, recordOwner)
+          listPods(c, apiOn, recordOwner)
           st.setOwners(listed)
+          if apiOn: shared.setLabels(move podLabels)
         except CatchableError as e:
           inc errors
           stderr.writeLine "error: ", e.msg
         listed = @[]
+        if apiOn: podLabels.clear()
         giveBack()
       let t0 = getMonoTime()
       # our clock against the cluster's; with a wrong one nothing is stored

@@ -22,7 +22,7 @@
 ## The client must present a certificate from the CA given to the server.
 
 import std/[atomics, net, strutils, tables, times, uri]
-import tls, store, repair, lanes, ready, snapshot, metricsapi
+import tls, store, repair, lanes, ready, snapshot, metricsapi, selector
 
 type ServerArgs* = object
   dir*: string
@@ -259,10 +259,21 @@ proc handleApi(c: var TlsClient, a: ApiArgs) =
     c.respondJson("200 OK", ResourcesDoc)
     return
   else: discard
-  if q.getOrDefault("labelSelector", "").len > 0 or q.getOrDefault("fieldSelector", "").len > 0:
-    c.respondJson("400 Bad Request", status(400, "BadRequest",
-      "label and field selectors are not supported (ringstore has no pod labels)"))
+  if q.getOrDefault("fieldSelector", "").len > 0:
+    c.respondJson("400 Bad Request", status(400, "BadRequest", "field selectors are not supported"))
     return
+  var sel: Selector
+  let rawSel = q.getOrDefault("labelSelector", "")
+  if rawSel.len > 0:
+    if want.route in {rNodes, rNode}:
+      c.respondJson("400 Bad Request", status(400, "BadRequest",
+        "label selectors on nodes are not supported (ringstore has no node labels)"))
+      return
+    try:
+      sel = parseSelector(rawSel)
+    except ValueError as e:
+      c.respondJson("400 Bad Request", status(400, "BadRequest", "unable to parse the label selector: " & e.msg))
+      return
   var entries: seq[Entry]
   {.cast(gcsafe).}: entries = shared.copyAll()
   var nodes, containers: seq[Use]
@@ -295,8 +306,11 @@ proc handleApi(c: var TlsClient, a: ApiArgs) =
       for n in nodes: item(nodeJson(n))
     else:
       c.send(w, PodListHead)
+      var chosen: seq[PodUse]
       for p in groupPods(containers):
-        if want.route == rPods or p.ns == want.ns: item(podJson(p))
+        if want.route == rPods or p.ns == want.ns: chosen.add p
+      {.cast(gcsafe).}: chosen = shared.selectPods(sel, chosen)
+      for p in chosen: item(podJson(p))
     c.send(w, ListTail)
     c.flushChunk(w)
     c.write("0\r\n\r\n")
