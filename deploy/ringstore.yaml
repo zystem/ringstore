@@ -1,0 +1,117 @@
+# A StatefulSet of 3 replicas, as it was run on 2026-12-10 (docs/deploy.md).
+# Set the image, and create the namespace and the Secret ringstore-tls first.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ringstore
+  namespace: ringstore-test
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ringstore-test
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["nodes/proxy"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ringstore-test
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ringstore-test
+subjects:
+  - kind: ServiceAccount
+    name: ringstore
+    namespace: ringstore-test
+---
+# The names of the replicas, for repair: they are listed before they are ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ringstore
+  namespace: ringstore-test
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: ringstore
+  ports:
+    - name: https
+      port: 8443
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ringstore
+  namespace: ringstore-test
+spec:
+  serviceName: ringstore
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: ringstore
+  template:
+    metadata:
+      labels:
+        app: ringstore
+    spec:
+      serviceAccountName: ringstore
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ringstore
+          image: REGISTRY/ringstore:TAG
+          args:
+            - run
+            - --server=https://kubernetes.default.svc
+            - --server-name=kubernetes.default.svc
+            - --ca=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - --token-file=/var/run/secrets/kubernetes.io/serviceaccount/token
+            - --data=/data
+            - --listen=8443
+            - --tls-ca=/tls/ca.pem
+            - --tls-cert=/tls/tls.crt
+            - --tls-key=/tls/tls.key
+            - --peer-dns=ringstore.ringstore-test.svc.cluster.local:8443
+            - --stats-every=30
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          readinessProbe:
+            exec:
+              command: ["/ringstore", "ready", "--port=8443",
+                        "--tls-ca=/tls/ca.pem", "--tls-cert=/tls/tls.crt", "--tls-key=/tls/tls.key"]
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+        - name: data
+          emptyDir: {sizeLimit: 512Mi}
+        - name: tls
+          secret:
+            secretName: ringstore-tls

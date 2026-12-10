@@ -36,9 +36,12 @@ type
   Getter* = proc (path: string, onLine: LineProc): int {.closure.}
     ## GET `path` on a peer, the body line by line; returns the HTTP status.
   RepairError* = object of CatchableError
+  StepOutOfTime* = object of CatchableError
+    ## The step has no time left for the next request. Not a fault: what was
+    ## patched stays, and the unit goes on in the next step.
   EmitProc* = proc (line: string) {.closure, gcsafe.}
 
-const FetchBatch* = 100       ## series per fetch request (keeps the query short)
+const FetchBatch* = 400       ## series per fetch request: 17 bytes each in the query, 6.8 KB of the 8 KiB MaxHeader of server.nim
 
 # ---------------------------------------------------------------- hex
 
@@ -88,14 +91,13 @@ proc presenceLines*(dir: string, level: int, first: int64, slots: int, emit: Emi
 proc fetchLines*(dir: string, level: int, first: int64, slots: int,
                  wanted: openArray[uint64], emit: EmitProc) =
   ## "<key hash> <entry> <key>" for the wanted series of a range.
-  var want: Table[uint64, bool]
-  for h in wanted: want[h] = true
+  var want: HashSet[uint64]
+  for h in wanted: want.incl h
   var ot: OwnerTable
   mergeRange(dir, level, first, slots, proc (kh: uint64, key: string,
              present: seq[bool], vals: seq[float64]) {.gcsafe.} =
-    if kh in want:
-      emit(hex16(kh) & " " & bytesHex(seriesEntry(present, vals)) & " " &
-           key.replace('\x1f', '\t')), ot)
+    emit(hex16(kh) & " " & bytesHex(seriesEntry(present, vals)) & " " &
+         key.replace('\x1f', '\t')), ot, want, filtered = true)
 
 # ---------------------------------------------------------------- repairing side
 
@@ -292,11 +294,22 @@ proc plan*(r: var RepairState, s: var Store, peer: string, get: Getter, nowSecon
 proc work*(r: var RepairState, s: var Store, u: Unit, get: Getter, nowSeconds: int64) =
   ## Steps 2 and 3 for one queued unit; a sealed span is sealed again.
   var filled, added, owned: int
+  # The patches of a unit are sealed into its span once, after the last one
+  # (a seal of a big span takes seconds); while the unit goes on over several
+  # steps, `maintain` leaves the span alone.
+  let span = spanStart(s.levels[0].spanSlots, u.first)
+  s.hold.incl span
+  var carryOn = false
   try:
     s.repairUnit(get, u.first, u.slots, filled, added, owned)
   except CorruptFile as e:
     s.quarantine(e.file)         # the next pass fills its range
     raise newException(RepairError, e.msg)
+  except StepOutOfTime:
+    carryOn = true
+    raise
+  finally:
+    if not carryOn: s.hold.excl span
   s.maintain(nowSeconds)
   inc r.unitsChecked
   if filled > 0 or owned > 0: inc r.unitsRepaired

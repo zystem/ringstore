@@ -2,7 +2,7 @@
 ## the API server proxy, keeps the CPU and memory series in slot files.
 ##
 ##   ringstore run  --server=https://HOST:PORT --server-name=NAME --ca=FILE
-##                  [--cert=FILE --key=FILE] --data=DIR [--step=10]
+##                  [--cert=FILE --key=FILE | --token-file=FILE] --data=DIR [--step=10]
 ##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
@@ -127,6 +127,7 @@ proc run(opts: Table[string, string]) =
   var c = HttpClient(host: server.hostname,
                      port: (if server.port.len > 0: parseInt(server.port) else: 443),
                      serverName: opts.getOrDefault("server-name", server.hostname))
+  c.tokenFile = opts.getOrDefault("token-file", "")
   c.tls = newTlsClient(readFile(opts["ca"]),
                        (if "cert" in opts: readFile(opts["cert"]) else: ""),
                        (if "key" in opts: readFile(opts["key"]) else: ""))
@@ -175,7 +176,7 @@ proc run(opts: Table[string, string]) =
       pc.port = port
       # a peer that hangs must not cost us a scrape round
       let left = repairDeadline - epochTime()
-      if left < 0.5: raise newException(HttpError, "no time left in this step")
+      if left < 0.5: raise newException(StepOutOfTime, "no time left in this step")
       pc.timeoutMs = int(left * 1000)
       pc.get(path, "text/plain", onLine, maxLine = 256 * 1024)
   signal(SIGTERM, onSignal)
@@ -322,6 +323,9 @@ proc run(opts: Table[string, string]) =
         try:
           let (h, p) = splitHostPort(u.peer)
           rs.work(st, u, getter(h, p), int64(epochTime()))
+        except StepOutOfTime:
+          rs.queue.insert(u, 0)      # goes on in the next step, its span stays unsealed
+          break
         except CatchableError as e:
           inc rs.errors
           stderr.writeLine "repair: ", u.peer, " ", u.first, "+", u.slots, ": ", e.msg

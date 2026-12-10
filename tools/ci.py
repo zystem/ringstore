@@ -114,6 +114,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--install-nim", type=Path)
     ap.add_argument("--nim-bearssl", type=Path)
+    ap.add_argument("--musl", action="store_true",
+                    help="build the binary and the tests static against musl (tools/static.py)")
     a = ap.parse_args()
 
     BUILD.mkdir(exist_ok=True)
@@ -121,11 +123,16 @@ def main() -> int:
     bearssl = (a.nim_bearssl.resolve() if a.nim_bearssl
                else fetch_bearssl(BUILD / "deps" / "nim-bearssl"))
     common = [nim, "c", "--hints:off", f"--path:{ROOT / 'src'}", f"--path:{bearssl}"]
+    if a.musl:
+        sys.path.insert(0, str(ROOT / "tools"))   # python -I does not add it
+        import static
+        common += static.nim_flags(static.build_zstd(BUILD / "musl"))
+        print("ci: building static against musl", flush=True)
     run([nim, "--version"])
 
     # the binary, as it is measured
     run(common + ["-d:release", "--mm:orc", "-d:useMalloc",
-                  f"-o:{BUILD / 'ringstore'}", ROOT / "src" / "ringstore.nim"], cwd=ROOT)
+                  f"-o:{BUILD / ('ringstore-musl' if a.musl else 'ringstore')}", ROOT / "src" / "ringstore.nim"], cwd=ROOT)
 
     failed = {}
     tests = sorted((ROOT / "tests").glob("t_*.nim"))
