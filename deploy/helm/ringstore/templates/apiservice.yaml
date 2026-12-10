@@ -1,0 +1,19 @@
+{{- if and .Values.api.enabled .Values.api.apiService.create }}
+# This takes the place of the APIService of metrics-server (same name).
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1beta1.metrics.k8s.io
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+spec:
+  group: metrics.k8s.io
+  version: v1beta1
+  groupPriorityMinimum: {{ .Values.api.apiService.groupPriorityMinimum | int64 }}
+  versionPriority: {{ .Values.api.apiService.versionPriority | int64 }}
+  service:
+    name: {{ include "ringstore.fullname" . }}-api
+    namespace: {{ .Release.Namespace }}
+    port: {{ .Values.api.service.port | int64 }}
+  caBundle: {{ required "api.apiService.caBundle is required when api.apiService.create is true" .Values.api.apiService.caBundle | quote }}
+{{- end }}

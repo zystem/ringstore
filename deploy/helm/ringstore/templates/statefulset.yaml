@@ -1,0 +1,153 @@
+{{- $tls := required "tls.existingSecret is required (ca.pem, tls.crt, tls.key: see docs/helm.md)" .Values.tls.existingSecret }}
+{{- $apiTls := "" }}
+{{- if .Values.api.enabled }}
+{{- $apiTls = required "api.existingSecret is required when api.enabled is true (ca.pem of the requestheader CA, tls.crt, tls.key)" .Values.api.existingSecret }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ringstore.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "ringstore.fullname" . }}
+  replicas: {{ .Values.replicaCount | int64 }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "ringstore.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ringstore.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "ringstore.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ringstore
+          image: {{ include "ringstore.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - run
+            - --server=https://kubernetes.default.svc
+            - --server-name=kubernetes.default.svc
+            - --ca=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+            - --token-file=/var/run/secrets/kubernetes.io/serviceaccount/token
+            - --data=/data
+            - --listen=8443
+            - --tls-ca=/tls/ca.pem
+            - --tls-cert=/tls/tls.crt
+            - --tls-key=/tls/tls.key
+            - --peer-dns={{ include "ringstore.fullname" . }}.{{ .Release.Namespace }}.svc.{{ .Values.clusterDomain }}:8443
+            - --step={{ .Values.config.step | int64 }}
+            - --window-slots={{ .Values.config.windowSlots | int64 }}
+            - --raw-retention={{ .Values.config.rawRetention | int64 }}
+            - --retention={{ .Values.config.retention | int64 }}
+            - --stats-every={{ .Values.config.statsEvery | int64 }}
+            - --repair-every={{ .Values.config.repairEvery | int64 }}
+            - --max-clock-skew={{ .Values.config.maxClockSkew | int64 }}
+            - --ready-window={{ .Values.config.readyWindow | int64 }}
+            - --ready-grace={{ .Values.config.readyGrace | int64 }}
+            {{- if .Values.api.enabled }}
+            - --api-port={{ .Values.api.port | int64 }}
+            - --api-client-ca=/api-tls/ca.pem
+            - --api-cert=/api-tls/tls.crt
+            - --api-key=/api-tls/tls.key
+            - --api-allowed-names={{ join "," .Values.api.allowedNames }}
+            - --api-max-age={{ .Values.api.maxAge | int64 }}
+            {{- end }}
+            {{- range .Values.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - {name: https, containerPort: 8443}
+            {{- if .Values.api.enabled }}
+            - {name: api, containerPort: {{ .Values.api.port | int64 }}}
+            {{- end }}
+          readinessProbe:
+            exec:
+              command: ["/ringstore", "ready", "--port=8443",
+                        "--tls-ca=/tls/ca.pem", "--tls-cert=/tls/tls.crt", "--tls-key=/tls/tls.key"]
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            {{- if .Values.api.enabled }}
+            - {name: api-tls, mountPath: /api-tls, readOnly: true}
+            {{- end }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ $tls }}
+        {{- if .Values.api.enabled }}
+        - name: api-tls
+          secret:
+            secretName: {{ $apiTls }}
+        {{- end }}
+        {{- if not .Values.persistence.enabled }}
+        - name: data
+          emptyDir:
+            sizeLimit: {{ .Values.persistence.emptyDirSizeLimit }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}

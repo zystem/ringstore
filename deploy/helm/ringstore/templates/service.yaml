@@ -1,0 +1,35 @@
+# The names of the replicas, for repair: they are listed before they are ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ringstore.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "ringstore.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: https
+      port: 8443
+      targetPort: 8443
+{{- if .Values.api.enabled }}
+---
+# The metrics.k8s.io API: the aggregator reaches the ready replicas here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ringstore.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "ringstore.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: https
+      port: {{ .Values.api.service.port | int64 }}
+      targetPort: {{ .Values.api.port | int64 }}
+{{- end }}
