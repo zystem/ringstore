@@ -1,0 +1,84 @@
+# Values of the ringstore chart. docs/helm.md says what each one does.
+
+image:
+  repository: ""            # required: there is no published image yet
+  tag: ""                   # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+clusterDomain: cluster.local
+
+# Replicas fill each other's empty slots, so use at least 2 (3 is the default).
+replicaCount: 3
+
+# What every replica scrapes and keeps; the same names as the options of
+# `ringstore run`. A change needs a restart (the chart does it).
+config:
+  step: 10                  # seconds per slot
+  windowSlots: 6            # slots per window file (1 minute)
+  rawRetention: 604800      # seconds the 10 s data is kept (7 days)
+  retention: 2592000        # seconds the 30 s data is kept (30 days)
+  statsEvery: 30            # seconds between the stats lines of the log
+  repairEvery: 60           # seconds between repair passes, at most
+  maxClockSkew: 60          # seconds; 0 = no check of the clock
+  readyWindow: 600
+  readyGrace: 180
+
+# The identity of the replicas (read API and repair): a Secret in the release's
+# namespace with ca.pem, tls.crt and tls.key. The certificate has the name
+# "ringstore" and allows server and client use. Required.
+tls:
+  existingSecret: ""
+
+# The metrics.k8s.io API (docs/metrics-api.md). Off: no port, no memory.
+api:
+  enabled: false
+  port: 8444
+  existingSecret: ""        # required when enabled: ca.pem (the cluster's requestheader CA), tls.crt, tls.key
+  allowedNames:             # CN of the client certificate; an empty list lets in every certificate of the CA
+    - front-proxy-client
+  maxAge: 180               # seconds: a series older than this is left out
+  service:
+    port: 443
+  apiService:
+    create: false           # TAKES THE PLACE of metrics-server's APIService (same name)
+    caBundle: ""            # required when create: base64 of the CA that signed api.existingSecret's tls.crt
+    groupPriorityMinimum: 100
+    versionPriority: 100
+
+# Where the data lives. Without a volume a replica that restarts refills its
+# disk from the others (short, but a restart of all of them loses the data).
+persistence:
+  enabled: false
+  size: 1Gi
+  storageClass: ""          # "" = the cluster's default
+  accessModes: [ReadWriteOnce]
+  emptyDirSizeLimit: 512Mi  # used when persistence is off
+
+resources:
+  requests: {cpu: 10m, memory: 16Mi}
+  limits: {memory: 64Mi}
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+rbac:
+  create: true              # a ClusterRole: nodes, nodes/proxy, pods (read only)
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+# More arguments for `ringstore run`, as they are written on the command line.
+extraArgs: []

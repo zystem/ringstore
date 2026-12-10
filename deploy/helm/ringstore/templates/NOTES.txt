@@ -1,0 +1,17 @@
+ringstore {{ .Chart.AppVersion }} is installed as {{ include "ringstore.fullname" . }} in {{ .Release.Namespace }}: {{ .Values.replicaCount }} replicas.
+
+Each replica is ready when it has caught up with the others and scrapes:
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+Its identity is the Secret {{ .Values.tls.existingSecret }} (ca.pem, tls.crt, tls.key).
+{{- if .Values.api.enabled }}
+
+The metrics.k8s.io API listens on port {{ .Values.api.port }} (Service {{ include "ringstore.fullname" . }}-api).
+{{- if .Values.api.apiService.create }}
+The APIService v1beta1.metrics.k8s.io points at it now; check:  kubectl get apiservice v1beta1.metrics.k8s.io
+{{- else }}
+The APIService is NOT created (api.apiService.create=false): apply deploy/apiservice.yaml
+with the caBundle and this Service's name when metrics-server is out of the way.
+{{- end }}
+{{- end }}
