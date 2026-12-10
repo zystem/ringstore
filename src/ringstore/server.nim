@@ -1,7 +1,10 @@
 ## Read API over mutual TLS, served from a thread of its own. It reads only
 ## files of the data directory (window files and sealed segments, written once
 ## and renamed into place), so it shares no memory with the scraping loop.
-## One connection at a time; HTTP/1.1, one request per connection.
+## One connection at a time; HTTP/1.1, one request per connection. The
+## metrics.k8s.io listener (`serveApi`, below) is a second thread with an
+## identity of its own; it reads the snapshot of snapshot.nim, the one place
+## where memory is shared.
 ##
 ##   GET /healthz                               ok (the process is up)
 ##   GET /readyz                                200 when ready, else 503 and why (ready.nim)
@@ -18,8 +21,8 @@
 ##
 ## The client must present a certificate from the CA given to the server.
 
-import std/[atomics, net, strutils, tables, uri]
-import tls, store, repair, lanes, ready
+import std/[atomics, net, strutils, tables, times, uri]
+import tls, store, repair, lanes, ready, snapshot, metricsapi
 
 type ServerArgs* = object
   dir*: string
@@ -29,6 +32,7 @@ type ServerArgs* = object
 
 var boundPort*: Atomic[int]     ## the port in use, once listening (tests read it)
 var readyState*: Atomic[int]    ## a NotReady value, set by the scraping loop (0 = ready)
+var apiPort*: Atomic[int]       ## the port of the metrics API, once listening
 var served*: Atomic[int]        ## requests answered
 var refused*: Atomic[int]       ## connections dropped (handshake, no client cert, bad request)
 
@@ -199,6 +203,120 @@ proc serve*(a: ServerArgs) {.thread.} =
     try:
       tlsConn.accept(client)
       handle(tlsConn, a)
+      served.atomicInc
+    except CatchableError:
+      refused.atomicInc
+    tlsConn.close()
+
+# ---------------------------------------------------------------- metrics.k8s.io
+
+type ApiArgs* = object
+  ## The listener of the metrics.k8s.io API (metricsapi.nim). It has an
+  ## identity of its own: `caPem` is the CA of the aggregator's client
+  ## certificate (the cluster's requestheader CA), `certPem` and `keyPem` are
+  ## the server certificate the APIService trusts.
+  caPem*, certPem*, keyPem*: string
+  port*: int                 ## 0 = a free port chosen by the kernel
+  bindAddr*: string          ## "" = all IPv4 addresses
+  allowedNames*: seq[string] ## common names the client certificate may have; empty = any
+  maxAge*: int               ## seconds: a series older than this is left out
+
+proc respondJson(c: var TlsClient, status, body: string) =
+  c.write("HTTP/1.1 " & status & "\r\nContent-Type: application/json\r\nContent-Length: " &
+          $body.len & "\r\nConnection: close\r\n\r\n" & body)
+
+proc handleApi(c: var TlsClient, a: ApiArgs) =
+  var r: Reader
+  var line = ""
+  var total = 0
+  c.readLine(r, line, total)
+  if not c.peerVerified():
+    raise newException(ValueError, "client certificate not verified")
+  let parts = line.split(' ')
+  while true:
+    var h = ""
+    c.readLine(r, h, total)
+    if h.len == 0: break
+  if a.allowedNames.len > 0 and c.peerCommonName() notin a.allowedNames:
+    c.respondJson("403 Forbidden", status(403, "Forbidden",
+      "the name of the client certificate is not allowed"))
+    return
+  if parts.len < 3 or parts[0] != "GET":
+    c.respondJson("405 Method Not Allowed", status(405, "MethodNotAllowed", "only GET"))
+    return
+  let u = parseUri(parts[1])
+  var q = initTable[string, string]()
+  for k, v in decodeQuery(u.query): q[k] = v
+  let want = parseRoute(u.path)
+  case want.route
+  of rUnknown:
+    c.respondJson("404 Not Found", status(404, "NotFound", "the server could not find the requested resource"))
+    return
+  of rGroup:
+    c.respondJson("200 OK", GroupDoc)
+    return
+  of rResources:
+    c.respondJson("200 OK", ResourcesDoc)
+    return
+  else: discard
+  if q.getOrDefault("labelSelector", "").len > 0 or q.getOrDefault("fieldSelector", "").len > 0:
+    c.respondJson("400 Bad Request", status(400, "BadRequest",
+      "label and field selectors are not supported (ringstore has no pod labels)"))
+    return
+  var entries: seq[Entry]
+  {.cast(gcsafe).}: entries = shared.copyAll()
+  var nodes, containers: seq[Use]
+  collect(entries, int64(epochTime()), int64(a.maxAge), nodes, containers)
+  case want.route
+  of rNode:
+    for n in nodes:
+      if n.node == want.name:
+        c.respondJson("200 OK", nodeJson(n).withKind("NodeMetrics"))
+        return
+    c.respondJson("404 Not Found", status(404, "NotFound",
+      "nodemetrics.metrics.k8s.io \"" & want.name & "\" not found"))
+  of rPod:
+    for p in groupPods(containers):
+      if p.ns == want.ns and p.pod == want.name:
+        c.respondJson("200 OK", podJson(p).withKind("PodMetrics"))
+        return
+    c.respondJson("404 Not Found", status(404, "NotFound",
+      "podmetrics.metrics.k8s.io \"" & want.name & "\" not found"))
+  else:
+    c.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+    var w: ChunkWriter
+    var first = true
+    template item(s: string) =
+      if not first: c.send(w, ",")
+      first = false
+      c.send(w, s)
+    if want.route == rNodes:
+      c.send(w, NodeListHead)
+      for n in nodes: item(nodeJson(n))
+    else:
+      c.send(w, PodListHead)
+      for p in groupPods(containers):
+        if want.route == rPods or p.ns == want.ns: item(podJson(p))
+    c.send(w, ListTail)
+    c.flushChunk(w)
+    c.write("0\r\n\r\n")
+
+proc serveApi*(a: ApiArgs) {.thread.} =
+  var tlsConn = newTlsClient(a.caPem, a.certPem, a.keyPem)
+  let lsock = newSocket()
+  lsock.setSockOpt(OptReuseAddr, true)
+  lsock.bindAddr(Port(a.port), (if a.bindAddr.len > 0: a.bindAddr else: "0.0.0.0"))
+  lsock.listen()
+  apiPort.store(int(lsock.getLocalAddr()[1]))
+  while true:
+    var client: Socket
+    try:
+      lsock.accept(client)
+    except OSError:
+      continue
+    try:
+      tlsConn.accept(client)
+      handleApi(tlsConn, a)
       served.atomicInc
     except CatchableError:
       refused.atomicInc

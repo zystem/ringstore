@@ -1,0 +1,18 @@
+# Registers ringstore as the metrics.k8s.io API (docs/metrics-api.md).
+# This TAKES THE PLACE of the APIService of metrics-server (same name): delete
+# or scale down metrics-server first, and set caBundle to the base64 of the CA
+# that signed the certificate in the Secret ringstore-api-tls.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1beta1.metrics.k8s.io
+spec:
+  group: metrics.k8s.io
+  version: v1beta1
+  groupPriorityMinimum: 100
+  versionPriority: 100
+  service:
+    name: ringstore-api
+    namespace: ringstore-test
+    port: 443
+  caBundle: BASE64-OF-THE-CA

@@ -10,6 +10,8 @@
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
+##                  [--api-port=PORT --api-client-ca=FILE --api-cert=FILE --api-key=FILE
+##                   [--api-allowed-names=front-proxy-client] [--api-max-age=180]]
 ##   ringstore dump --data=DIR
 ##   ringstore ready --port=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE
 ##                  [--host=127.0.0.1] [--server-name=ringstore]
@@ -22,6 +24,14 @@
 ## written with the windows and segments, and the read API stitches lanes
 ## with them (lanes.nim). Listing pods needs the right to list pods in every
 ## namespace.
+##
+## The metrics.k8s.io API (metricsapi.nim, docs/metrics-api.md) is served on
+## --api-port, with an identity of its own: --api-client-ca is the CA of the
+## aggregator's client certificate (requestheader-client-ca-file of the
+## cluster), --api-cert and --api-key the server certificate the APIService
+## trusts. Only clients whose certificate has one of --api-allowed-names as
+## its common name are answered. The last two values of each series are kept
+## in memory for it (snapshot.nim).
 ##
 ## Our clock is checked against the cluster's, by the Date header of the API
 ## server's responses (clock.nim): when it differs by more than
@@ -43,7 +53,7 @@
 ## are repaired, the newest first, while more than 3 s are left in the step.
 
 import std/[atomics, json, monotimes, nativesockets, net, os, sequtils, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[clock, http, owners, prom, ready, repair, server, store, tls, codec]
+import ringstore/[clock, http, owners, prom, ready, repair, server, snapshot, store, tls, codec]
 
 var stopRequested {.global.} = false
 
@@ -156,6 +166,19 @@ proc run(opts: Table[string, string]) =
     createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]), bindAddr: bindTo,
       caPem: readFile(opts["tls-ca"]), certPem: readFile(opts["tls-cert"]),
       keyPem: readFile(opts["tls-key"])))
+  let apiMaxAge = parseInt(opts.getOrDefault("api-max-age", "180"))
+  let apiOn = "api-port" in opts
+  if apiOn:
+    for need in ["api-client-ca", "api-cert", "api-key"]:
+      if need notin opts: quit "--api-port needs --" & need
+    snapshot.init(shared)
+    let bindTo = opts.getOrDefault("bind", "")
+    var apiTh {.global.}: Thread[ApiArgs]
+    createThread(apiTh, serveApi, ApiArgs(port: parseInt(opts["api-port"]), bindAddr: bindTo,
+      caPem: readFile(opts["api-client-ca"]), certPem: readFile(opts["api-cert"]),
+      keyPem: readFile(opts["api-key"]),
+      allowedNames: opts.getOrDefault("api-allowed-names", "front-proxy-client").split(',').filterIt(it.len > 0),
+      maxAge: apiMaxAge))
   var podsAt = 0.0
   var needPods = true
   var listed: seq[(string, string, Owner)]
@@ -212,6 +235,8 @@ proc run(opts: Table[string, string]) =
       # can be older than one step, and a slot holds the latest value known
       if storing:
         st.add(key, roundSlot, s.value)
+        if apiOn:
+          shared.record(key, (if s.tsMs > 0: s.tsMs else: roundSlot * step * 1000), s.value)
         inc samples
       if s.kind == kPodCpu and not needPods and not st.knowsOwner(s.namespace, s.pod):
         needPods = true
@@ -264,6 +289,7 @@ proc run(opts: Table[string, string]) =
       if answered * 2 > nodes.len: rd.lastRoundOk = epochTime()   # a good round
       roundMsMax = max(roundMsMax, int((getMonoTime() - t0).inMilliseconds))
       inc rounds
+      if apiOn and rounds mod 30 == 0: shared.prune((roundSlot * step - 2 * apiMaxAge) * 1000)
     except CatchableError as e:
       inc errors
       stderr.writeLine "error: ", e.msg
