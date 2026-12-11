@@ -102,6 +102,12 @@ suite "listener":
   test "the series, a range, the lanes of a workload and of a node: what the replica port answers":
     var c = client("front-proxy-client")
     check c.fetch(root & "series") == (200, "ccpu\tn1\tns\tp\tc")
+    var cs = client("front-proxy-client")
+    check cs.fetch(root & "series?level=0&from=0&to=" & $(base * step)) == (200, "ccpu\tn1\tns\tp\tc")
+    var cs2 = client("front-proxy-client")
+    check cs2.fetch(root & "series?level=1") == (200, "")     # nothing is sealed in this store
+    var cs3 = client("front-proxy-client")
+    check cs3.fetch(root & "series?from=" & $((base + 1000) * step)) == (200, "")
     let fromS = (base + 5) * step
     let toS = (base + 7) * step
     var c2 = client("front-proxy-client")
@@ -123,6 +129,8 @@ suite "listener":
     for (path, reason) in [("ranges", "key is required"),
                            ("ranges?key=x&from=abc", "from, to and level must be numbers"),
                            ("ranges?key=x&agg=bogus", "bad level or agg"),
+                           ("series?level=abc", "from, to and level must be numbers"),
+                           ("series?level=10", "bad level"),
                            ("workloads?namespace=ns&kind=Pod&metric=ccpu", "bad or missing parameter"),
                            ("nodes?metric=ccpu", "bad or missing parameter")]:
       var c = client("front-proxy-client")

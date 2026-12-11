@@ -167,6 +167,27 @@ suite "store":
     let h = history(dir, "r")
     check h.len > 0 and h[0][0] >= (base + 2 * 720) * 10
 
+  test "a series whose raw files are gone is still listed on the coarse level":
+    # level 0 keeps one span, level 1 keeps everything: the old series survives only on level 1
+    var lv = defaultLevels(10, 0, 0)
+    lv[0].retentionSpans = 1
+    var st = newStore(dir, 30, lv)
+    var expected: seq[(int64, float64)]
+    st.fill("old", base, base + 720, expected, skip = 1000)
+    st.advanceTo(base + 3 * 720)
+    st.fill("new", base + 3 * 720, base + 4 * 720 + 60, expected, skip = 1000)
+    st.close()
+    check st.deletedSegments >= 1
+    check seriesKeys(dir, 0) == @["new"]
+    check seriesKeys(dir, 1) == @["new", "old"]   # both spans are sealed into level 1
+    # the bounds: the time of the old series, and a time after both
+    # (a file is chosen whole: one level-1 file covers 8 h, so both series are in the file of that time)
+    check seriesKeys(dir, 1, base * 10, (base + 719) * 10) == @["new", "old"]
+    check seriesKeys(dir, 1, (base + 2880) * 10, high(int64)).len == 0
+    # its old peak is read by the key that the listing gave
+    check history(dir, "old", 1, 2).len > 0
+    check history(dir, "old", 1, 2)[0][0] == base * 10
+
   test "late samples are counted, not stored":
     var st = newStore(dir, 30, levels)
     st.add("k3", base, 1.0)

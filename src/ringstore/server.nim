@@ -75,11 +75,22 @@ proc respond(c: var TlsClient, status: string, body: string) =
 
 const ChunkedHead = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
 
-proc serveSeries(c: var TlsClient, dir: string) =
-  ## The keys of the series of level 0, one per line (fields by tab).
+proc serveSeries(c: var TlsClient, dir: string, q: Table[string, string]): string =
+  ## The keys of the series of one level that hold any time of [from, to], one per line (fields by tab).
+  ## Level 0 and no bounds by default. A series that only the coarser levels still hold (its raw files are
+  ## gone) is found with `level=1`. Returns the reason when the request is refused, with nothing written.
+  var fromS, toS: int64
+  var level: int
+  try:
+    fromS = parseBiggestInt(q.getOrDefault("from", $low(int64)))
+    toS = parseBiggestInt(q.getOrDefault("to", $high(int64)))
+    level = parseInt(q.getOrDefault("level", "0"))
+  except ValueError:
+    return "from, to and level must be numbers"
+  if level < 0 or level > 9: return "bad level"
   c.write(ChunkedHead)
   var w: ChunkWriter
-  for key in seriesKeys(dir, 0):
+  for key in seriesKeys(dir, level, fromS, toS):
     c.send(w, key.replace('\x1f', '\t') & "\n")
   c.flushChunk(w)
   c.write("0\r\n\r\n")
@@ -197,7 +208,8 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     if n == nrReady: c.respond("200 OK", n.text & "\n")
     else: c.respond("503 Service Unavailable", n.text & "\n")
   of "/v1/series":
-    c.serveSeries(a.dir)
+    let e = c.serveSeries(a.dir, q)
+    if e.len > 0: c.respond("400 Bad Request", e & "\n")
   of "/v1/range":
     let e = c.serveRange(a.dir, q)
     if e.len > 0: c.respond("400 Bad Request", e & "\n")
@@ -274,7 +286,7 @@ proc handleApi(c: var TlsClient, a: ApiArgs) =
     case parseReadRoute(u.path)
     of rrGroup: c.respondJson("200 OK", ReadGroupDoc)
     of rrResources: c.respondJson("200 OK", ReadResourcesDoc)
-    of rrSeries: c.serveSeries(a.dir)
+    of rrSeries: err = c.serveSeries(a.dir, q)
     of rrRanges: err = c.serveRange(a.dir, q)
     of rrWorkloads: err = c.serveLanes(a.dir, true, q)
     of rrNodes: err = c.serveLanes(a.dir, false, q)
