@@ -41,5 +41,5 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{- define "ringstore.image" -}}
-{{- printf "%s:%s" (required "image.repository is required (there is no published image yet)" .Values.image.repository) (default .Chart.AppVersion .Values.image.tag) }}
+{{- printf "%s:%s" (required "image.repository must not be empty" .Values.image.repository) (default .Chart.AppVersion .Values.image.tag) }}
 {{- end }}

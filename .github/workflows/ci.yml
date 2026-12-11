@@ -72,3 +72,23 @@ jobs:
           name: junit-chart
           path: build/helm_check.xml
           if-no-files-found: error
+
+  # Links, the index of the pages and the options the docs name
+  # (tools/docs_check.py). The try-it of the README (`--demo`) needs the
+  # binary and runs by hand. Not a required check.
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the docs
+        run: python3 -I tools/docs_check.py
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-docs
+          path: build/docs_check.xml
+          if-no-files-found: error

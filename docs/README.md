@@ -1,0 +1,20 @@
+# Documents
+
+Every page says its kind on the second line. Kinds: **tutorial** (one path
+that works), **how-to** (one task), **reference** (complete, dry), **explanation**
+(why). The project's start page is [../README.md](../README.md).
+
+| Page | Kind | About |
+|---|---|---|
+| [deploy.md](deploy.md) | how-to | run it in a cluster with the plain manifest |
+| [helm.md](helm.md) | how-to and reference | install with the Helm chart, the values |
+| [releasing.md](releasing.md) | how-to | make a release: the image and the chart in `ghcr.io` |
+| [static.md](static.md) | how-to | the static musl binary and the image |
+| [metrics-api.md](metrics-api.md) | reference, with steps | the `metrics.k8s.io` API, its settings, registering it |
+| [bind.md](bind.md) | reference | where the read API listens |
+| [readiness.md](readiness.md) | reference, with one how-to | `/readyz` and the probe |
+| [format.md](format.md) | reference | the data files |
+| [repair.md](repair.md) | explanation, with a wire reference | how replicas fill each other's gaps |
+| [lanes.md](lanes.md) | explanation, with a reference | workloads stitched at read time |
+| [clock.md](clock.md) | explanation, with a reference | which clock places a sample |
+| [measurements/](measurements/) | record | what was measured, when |

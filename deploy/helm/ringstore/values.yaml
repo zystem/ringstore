@@ -1,7 +1,7 @@
 # Values of the ringstore chart. docs/helm.md says what each one does.
 
 image:
-  repository: ""            # required: there is no published image yet
+  repository: ghcr.io/zystem/ringstore   # a registry of your own for an image you built
   tag: ""                   # default: the chart's appVersion
   pullPolicy: IfNotPresent
 imagePullSecrets: []

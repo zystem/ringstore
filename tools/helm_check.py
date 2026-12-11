@@ -63,11 +63,11 @@ def lint():
 
 
 def needs_image():
-    fails("--set", "tls.existingSecret=x", message="image.repository is required")
+    fails("--set", "tls.existingSecret=x", "--set", "image.repository=", message="image.repository must not be empty")
 
 
 def needs_tls_secret():
-    fails("--set", "image.repository=x", message="tls.existingSecret is required")
+    fails(message="tls.existingSecret is required")
 
 
 def defaults():
@@ -83,6 +83,8 @@ def defaults():
     pod = sts["spec"]["template"]["spec"]
     c = pod["containers"][0]
     assert c["image"] == "reg.example/ringstore:0.1.0", c["image"]
+    pod_default = one(render("--set", "tls.existingSecret=x"), "StatefulSet")["spec"]["template"]["spec"]
+    assert pod_default["containers"][0]["image"] == "ghcr.io/zystem/ringstore:0.1.0"   # the published one
     a = args_of(objs)
     assert "--peer-dns=rs-ringstore.ns1.svc.cluster.local:8443" in a, a
     assert "--step=10" in a and "--raw-retention=604800" in a and "--retention=2592000" in a
