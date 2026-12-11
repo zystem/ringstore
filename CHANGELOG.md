@@ -1,8 +1,14 @@
 # Changelog
 
-User-visible changes, newest first. **No release has been made yet** (2026-12-11): everything below is on `main`, and the first release (`0.1.0`, see [docs/releasing.md](docs/releasing.md)) will be cut from it. Dates are of the merge.
+User-visible changes, newest first. How a release is made: [docs/releasing.md](docs/releasing.md); how to verify one: [docs/verifying-releases.md](docs/verifying-releases.md).
 
 ## Unreleased
+
+## 0.1.0 - 2026-12-11
+
+The first release. No publicly known vulnerability is fixed in it. What it holds, newest first:
+
+- **Added** the policies and the release machinery: keyless signing of the image, the chart and the files, an SBOM, a VEX document, build provenance (#14); governance, the security policy, DCO, the threat model and the assurance case (#13).
 
 - **Added** a README, an index of the documents, `tools/demo.py` (a try-it without a cluster), `tools/docs_check.py`, and a release workflow that publishes the image and the chart to ghcr.io on a tag (#12).
 - **Added** a Helm chart `deploy/helm/ringstore` with a values schema (#11).
