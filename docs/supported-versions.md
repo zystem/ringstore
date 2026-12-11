@@ -1,0 +1,23 @@
+# Supported versions
+
+Kind: reference.
+
+**No release has been made yet (2026-12-11).** Until the first one, the
+supported thing is the head of `main`.
+
+| What | Supported | Notes |
+|---|---|---|
+| The latest release (from `0.1.0` on) | yes, fixes of every problem, security ones included | the image `ghcr.io/zystem/ringstore:X.Y.Z` and the chart of the same version ([releasing.md](releasing.md)) |
+| The previous minor release | for 30 days after the new one, for High and Critical security problems only | |
+| Older releases | no | upgrade to the latest |
+| The head of `main` | yes | not for production |
+
+A replica that repairs from peers needs peers of the same version when the
+repair format changes; [CHANGELOG.md](../CHANGELOG.md) says so for the release
+that changes it. The data files have a format number
+([format.md](format.md)); a directory of a format the program does not know
+is refused at start, never changed.
+
+**Tested with:** Kubernetes 1.36 (Talos), 6 nodes, 3 replicas; Helm 3.20;
+Nim 2.4.0 on Ubuntu 24.04 and the static musl build. Not run: other
+Kubernetes versions, other Helm versions, aarch64.

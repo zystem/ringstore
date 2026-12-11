@@ -17,4 +17,8 @@ that works), **how-to** (one task), **reference** (complete, dry), **explanation
 | [repair.md](repair.md) | explanation, with a wire reference | how replicas fill each other's gaps |
 | [lanes.md](lanes.md) | explanation, with a reference | workloads stitched at read time |
 | [clock.md](clock.md) | explanation, with a reference | which clock places a sample |
+| [architecture.md](architecture.md) | explanation | the parts of the program |
+| [security.md](security.md) | explanation, with requirements | what to expect, the threats, the assurance case |
+| [supported-versions.md](supported-versions.md) | reference | which versions get fixes |
+| [roadmap.md](roadmap.md) | explanation | what the project will and will not do |
 | [measurements/](measurements/) | record | what was measured, when |
