@@ -82,9 +82,9 @@ def defaults():
     assert sts["metadata"]["namespace"] == "ns1"
     pod = sts["spec"]["template"]["spec"]
     c = pod["containers"][0]
-    assert c["image"] == "reg.example/ringstore:0.1.0", c["image"]
+    assert c["image"] == "reg.example/ringstore:0.1.1", c["image"]
     pod_default = one(render("--set", "tls.existingSecret=x"), "StatefulSet")["spec"]["template"]["spec"]
-    assert pod_default["containers"][0]["image"] == "ghcr.io/zystem/ringstore:0.1.0"   # the published one
+    assert pod_default["containers"][0]["image"] == "ghcr.io/zystem/ringstore:0.1.1"   # the published one
     a = args_of(objs)
     assert "--peer-dns=rs-ringstore.ns1.svc.cluster.local:8443" in a, a
     assert "--step=10" in a and "--raw-retention=604800" in a and "--retention=2592000" in a
