@@ -163,6 +163,11 @@ suite "listener":
     let (s2, j2) = c2.ask("/apis/metrics.k8s.io")
     check s2 == 200 and j2["preferredVersion"]["groupVersion"].getStr == "metrics.k8s.io/v1beta1"
 
+  test "the read group is off unless asked for: its paths are a Status 404 (--api-read)":
+    var c = client("serverca.pem", "front-proxy-client")
+    let (s, j) = c.ask("/apis/ringstore.zystem.io/v1alpha1/series")
+    check s == 404 and j["kind"].getStr == "Status" and "--api-read" in j["message"].getStr
+
   test "nodes and pods, listed and one by one":
     var c = client("serverca.pem", "front-proxy-client")
     let (s1, nodes) = c.ask("/apis/metrics.k8s.io/v1beta1/nodes")

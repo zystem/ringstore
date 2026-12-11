@@ -88,6 +88,8 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 | `api.existingSecret` | none, required if enabled | `ca.pem` (the cluster's `requestheader-client-ca-file`), `tls.crt`, `tls.key` |
 | `api.allowedNames` | `[front-proxy-client]` | **an empty list lets in every certificate of that CA** |
 | `api.maxAge` | `180` | seconds; an older series is left out |
+| `api.read.enabled` | `false` | also serve the read API as the group `ringstore.zystem.io`, so that a kubeconfig and RBAC are enough to read ([read-api.md](read-api.md)); makes the reader ClusterRole; needs `api.enabled`; a restart |
+| `api.read.apiService.create` | `false` | make the `APIService` `v1alpha1.ringstore.zystem.io` (a new name: nothing is replaced); needs `api.apiService.caBundle` |
 | `api.apiService.create` | `false` | **takes the place of metrics-server's APIService** (same name; Helm does not take over an APIService it does not own, so remove metrics-server's first; not run) |
 | `api.apiService.caBundle` | none, required if `create` | base64 of the CA that signed `api.existingSecret`'s `tls.crt` |
 | `persistence.enabled` | `false` | a volume per replica; off = `emptyDir` |

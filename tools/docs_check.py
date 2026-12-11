@@ -23,7 +23,7 @@ LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 OTHER = {"install-nim", "nim-bearssl", "musl", "binary", "seconds", "demo", "set", "context", "dry-run", "out",
          "log", "duration", "memory", "cpu-quota", "interval", "from-file", "namespace", "version", "wait",
          "timeout", "show-only", "kube-context", "create-namespace", "port", "address", "output", "all",
-         "type", "name", "cert", "key", "subject", "option", "mm", "no-push", "dry-run", "style", "warning", "asan", "min", "warningAsError"}
+         "type", "name", "cert", "key", "subject", "option", "mm", "no-push", "dry-run", "style", "warning", "asan", "as", "group", "clusterrole", "reuse-values", "user", "min", "warningAsError"}
 
 
 def links_exist():

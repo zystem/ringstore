@@ -142,6 +142,39 @@ def apiservice():
     assert "insecureSkipTLSVerify" not in a["spec"]
 
 
+def read_group_off_by_default():
+    objs = render(*BASE, *API)
+    assert "--api-read" not in args_of(objs)
+    assert not [o for o in objs if o["kind"] == "ClusterRole" and o["metadata"]["name"].endswith("-reader")]
+    assert "APIService" not in kinds(objs)
+
+
+def read_group_on():
+    objs = render(*BASE, *API, "--set", "api.read.enabled=true")
+    assert "--api-read" in args_of(objs)
+    role = one(objs, "ClusterRole", "rs-ringstore-ns1-reader")
+    assert role["rules"] == [{"apiGroups": ["ringstore.zystem.io"], "resources": ["series", "ranges", "workloads", "nodes"],
+                              "verbs": ["list"]}], role["rules"]
+    assert "APIService" not in kinds(objs)                  # not unless asked
+    objs = render(*BASE, *API, "--set", "api.read.enabled=true", "--set", "api.read.apiService.create=true",
+                  "--set", "api.apiService.caBundle=QUJD")
+    a = one(objs, "APIService")                             # the one of metrics-server's name is not made
+    assert a["metadata"]["name"] == "v1alpha1.ringstore.zystem.io"
+    assert a["spec"]["group"] == "ringstore.zystem.io" and a["spec"]["version"] == "v1alpha1"
+    assert a["spec"]["service"] == {"name": "rs-ringstore-api", "namespace": "ns1", "port": 443}
+    assert a["spec"]["caBundle"] == "QUJD"
+    both = render(*BASE, *API, "--set", "api.read.enabled=true", "--set", "api.read.apiService.create=true",
+                  "--set", "api.apiService.create=true", "--set", "api.apiService.caBundle=QUJD")
+    assert sorted(o["metadata"]["name"] for o in both if o["kind"] == "APIService") == \
+        ["v1alpha1.ringstore.zystem.io", "v1beta1.metrics.k8s.io"]
+
+
+def read_group_needs_the_api_and_a_ca():
+    fails(*BASE, "--set", "api.read.enabled=true", message="api.read.enabled needs api.enabled")
+    fails(*BASE, *API, "--set", "api.read.enabled=true", "--set", "api.read.apiService.create=true",
+          message="api.apiService.caBundle is required when api.read.apiService.create is true")
+
+
 def persistence():
     objs = render(*BASE, "--set", "persistence.enabled=true", "--set", "persistence.size=5Gi",
                   "--set", "persistence.storageClass=fast")
@@ -201,7 +234,8 @@ def every_option_is_one_the_program_reads():
 
 
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
-         api_names, apiservice, persistence, switches, names, config_values, schema_refuses,
+         api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
+         persistence, switches, names, config_values, schema_refuses,
          every_option_is_one_the_program_reads]
 
 

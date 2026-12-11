@@ -53,6 +53,7 @@ it (no thread, no snapshot, no labels) takes memory.
 | `--api-cert=FILE`, `--api-key=FILE` | required | the server certificate the APIService trusts (its name is the Service's, for example `ringstore-api.NAMESPACE.svc`), EC P-256 |
 | `--api-allowed-names=A,B` | `front-proxy-client` | the common names (CN) the client certificate may have; **an empty list lets in every certificate of the CA** (dangerous) |
 | `--api-max-age=SECONDS` | `180` | a series older than this is left out |
+| `--api-read` | off | also serve the read API as the group `ringstore.zystem.io` on this port ([read-api.md](read-api.md)); without it the paths of that group are a 404 |
 | `--bind=IPV4` | all | the address, as for the read API |
 
 A client with no certificate, or from another CA, is refused at the
