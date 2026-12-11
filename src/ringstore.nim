@@ -11,7 +11,7 @@
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
 ##                  [--api-port=PORT --api-client-ca=FILE --api-cert=FILE --api-key=FILE
-##                   [--api-allowed-names=front-proxy-client] [--api-max-age=180]]
+##                   [--api-allowed-names=front-proxy-client] [--api-max-age=180] [--api-read]]
 ##   ringstore dump --data=DIR
 ##   ringstore ready --port=PORT --tls-ca=FILE --tls-cert=FILE --tls-key=FILE
 ##                  [--host=127.0.0.1] [--server-name=ringstore]
@@ -32,7 +32,9 @@
 ## trusts. Only clients whose certificate has one of --api-allowed-names as
 ## its common name are answered. The last two values of each series and the
 ## labels of the pods of the last listing (for ?labelSelector=) are kept in
-## memory for it (snapshot.nim), and only when --api-port is given.
+## memory for it (snapshot.nim), and only when --api-port is given. With --api-read the same listener also
+## serves the read API as the aggregated group ringstore.zystem.io (readapi.nim, docs/read-api.md): the API
+## server authenticates and authorizes the reader.
 ##
 ## Our clock is checked against the cluster's, by the Date header of the API
 ## server's responses (clock.nim): when it differs by more than
@@ -183,7 +185,7 @@ proc run(opts: Table[string, string]) =
       caPem: readFile(opts["api-client-ca"]), certPem: readFile(opts["api-cert"]),
       keyPem: readFile(opts["api-key"]),
       allowedNames: opts.getOrDefault("api-allowed-names", "front-proxy-client").split(',').filterIt(it.len > 0),
-      maxAge: apiMaxAge))
+      maxAge: apiMaxAge, dir: opts["data"], read: "api-read" in opts))
   var podsAt = 0.0
   var needPods = true
   var listed: seq[(string, string, Owner)]

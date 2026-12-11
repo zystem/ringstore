@@ -22,7 +22,7 @@
 ## The client must present a certificate from the CA given to the server.
 
 import std/[atomics, net, strutils, tables, times, uri]
-import tls, store, repair, lanes, ready, snapshot, metricsapi, selector
+import tls, store, repair, lanes, ready, snapshot, metricsapi, selector, readapi
 
 type ServerArgs* = object
   dir*: string
@@ -72,6 +72,71 @@ proc send(c: var TlsClient, w: var ChunkWriter, s: string) =
 proc respond(c: var TlsClient, status: string, body: string) =
   c.write("HTTP/1.1 " & status & "\r\nContent-Type: text/plain\r\nContent-Length: " &
           $body.len & "\r\nConnection: close\r\n\r\n" & body)
+
+const ChunkedHead = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+
+proc serveSeries(c: var TlsClient, dir: string) =
+  ## The keys of the series of level 0, one per line (fields by tab).
+  c.write(ChunkedHead)
+  var w: ChunkWriter
+  for key in seriesKeys(dir, 0):
+    c.send(w, key.replace('\x1f', '\t') & "\n")
+  c.flushChunk(w)
+  c.write("0\r\n\r\n")
+
+proc serveRange(c: var TlsClient, dir: string, q: Table[string, string]): string =
+  ## The values of one series. Returns the reason when the request is refused, with nothing written; "" when
+  ## the answer was written.
+  if "key" notin q: return "key is required"
+  var fromS, toS: int64
+  var level, agg: int
+  try:
+    fromS = parseBiggestInt(q.getOrDefault("from", "0"))
+    toS = parseBiggestInt(q.getOrDefault("to", $high(int64)))
+    level = parseInt(q.getOrDefault("level", "0"))
+    agg = find(AggNames, q.getOrDefault("agg", "last"))
+  except ValueError:
+    return "from, to and level must be numbers"
+  if level < 0 or level > 9 or agg < 0: return "bad level or agg"
+  let key = q["key"].replace('\t', '\x1f')
+  c.write(ChunkedHead)
+  var w: ChunkWriter
+  for (t, val) in history(dir, key, level, agg, fromS, toS):
+    c.send(w, $t & " " & $val & "\n")
+  c.flushChunk(w)
+  c.write("0\r\n\r\n")
+
+proc serveLanes(c: var TlsClient, dir: string, workload: bool, q: Table[string, string]): string =
+  ## The lanes of a workload, or of a node. As serveRange: the reason, or "" when the answer was written.
+  var lq: LaneQuery
+  try:
+    lq = LaneQuery(metric: q.getOrDefault("metric", ""),
+                   container: q.getOrDefault("container", ""),
+                   level: parseInt(q.getOrDefault("level", "0")),
+                   agg: find(AggNames, q.getOrDefault("agg", "last")),
+                   fromS: parseBiggestInt(q.getOrDefault("from", "0")),
+                   toS: parseBiggestInt(q.getOrDefault("to", $high(int64))),
+                   grace: parseBiggestInt(q.getOrDefault("grace", "600")))
+    if lq.level < 0 or lq.level > 9 or lq.agg < 0 or lq.grace < 0 or
+        lq.metric notin Metrics: raise newException(ValueError, "")
+    if workload:
+      if lq.metric in NodeMetrics: raise newException(ValueError, "")
+      for f in ["namespace", "kind", "name"]:
+        if q.getOrDefault(f, "").len == 0: raise newException(ValueError, "")
+    elif q.getOrDefault("node", "").len == 0: raise newException(ValueError, "")
+  except ValueError:
+    return "bad or missing parameter"
+  c.write(ChunkedHead)
+  var w: ChunkWriter
+  let cp = addr c
+  let wp = addr w
+  let emit: LineEmit = proc (line: string) {.gcsafe.} = cp[].send(wp[], line & "\n")
+  if workload:
+    workloadLines(dir, q["namespace"], q["kind"], q["name"], lq, emit)
+  else:
+    nodeLines(dir, q["node"], lq, emit)
+  c.flushChunk(w)
+  c.write("0\r\n\r\n")
 
 proc handle(c: var TlsClient, a: ServerArgs) =
   var r: Reader
@@ -123,36 +188,8 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     c.flushChunk(w)
     c.write("0\r\n\r\n")
   of "/v1/workload", "/v1/node":
-    var lq: LaneQuery
-    try:
-      lq = LaneQuery(metric: q.getOrDefault("metric", ""),
-                     container: q.getOrDefault("container", ""),
-                     level: parseInt(q.getOrDefault("level", "0")),
-                     agg: find(AggNames, q.getOrDefault("agg", "last")),
-                     fromS: parseBiggestInt(q.getOrDefault("from", "0")),
-                     toS: parseBiggestInt(q.getOrDefault("to", $high(int64))),
-                     grace: parseBiggestInt(q.getOrDefault("grace", "600")))
-      if lq.level < 0 or lq.level > 9 or lq.agg < 0 or lq.grace < 0 or
-          lq.metric notin Metrics: raise newException(ValueError, "")
-      if u.path == "/v1/workload":
-        if lq.metric in NodeMetrics: raise newException(ValueError, "")
-        for f in ["namespace", "kind", "name"]:
-          if q.getOrDefault(f, "").len == 0: raise newException(ValueError, "")
-      elif q.getOrDefault("node", "").len == 0: raise newException(ValueError, "")
-    except ValueError:
-      c.respond("400 Bad Request", "bad or missing parameter\n")
-      return
-    c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
-    var w: ChunkWriter
-    let cp = addr c
-    let wp = addr w
-    let emit: LineEmit = proc (line: string) {.gcsafe.} = cp[].send(wp[], line & "\n")
-    if u.path == "/v1/workload":
-      workloadLines(a.dir, q["namespace"], q["kind"], q["name"], lq, emit)
-    else:
-      nodeLines(a.dir, q["node"], lq, emit)
-    c.flushChunk(w)
-    c.write("0\r\n\r\n")
+    let e = c.serveLanes(a.dir, u.path == "/v1/workload", q)
+    if e.len > 0: c.respond("400 Bad Request", e & "\n")
   of "/healthz":
     c.respond("200 OK", "ok\n")
   of "/readyz":
@@ -160,30 +197,10 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     if n == nrReady: c.respond("200 OK", n.text & "\n")
     else: c.respond("503 Service Unavailable", n.text & "\n")
   of "/v1/series":
-    c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
-    var w: ChunkWriter
-    for key in seriesKeys(a.dir, 0):
-      c.send(w, key.replace('\x1f', '\t') & "\n")
-    c.flushChunk(w)
-    c.write("0\r\n\r\n")
+    c.serveSeries(a.dir)
   of "/v1/range":
-    if "key" notin q:
-      c.respond("400 Bad Request", "key is required\n")
-      return
-    let key = q["key"].replace('\t', '\x1f')
-    let fromS = parseBiggestInt(q.getOrDefault("from", "0"))
-    let toS = parseBiggestInt(q.getOrDefault("to", $high(int64)))
-    let level = parseInt(q.getOrDefault("level", "0"))
-    let agg = find(AggNames, q.getOrDefault("agg", "last"))
-    if level < 0 or level > 9 or agg < 0:
-      c.respond("400 Bad Request", "bad level or agg\n")
-      return
-    c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
-    var w: ChunkWriter
-    for (t, val) in history(a.dir, key, level, agg, fromS, toS):
-      c.send(w, $t & " " & $val & "\n")
-    c.flushChunk(w)
-    c.write("0\r\n\r\n")
+    let e = c.serveRange(a.dir, q)
+    if e.len > 0: c.respond("400 Bad Request", e & "\n")
   else:
     c.respond("404 Not Found", "unknown path\n")
 
@@ -220,6 +237,8 @@ type ApiArgs* = object
   bindAddr*: string          ## "" = all IPv4 addresses
   allowedNames*: seq[string] ## common names the client certificate may have; empty = any
   maxAge*: int               ## seconds: a series older than this is left out
+  dir*: string               ## the data directory the read group reads
+  read*: bool                ## serve the read group (readapi.nim); off = its paths are 404
 
 proc respondJson(c: var TlsClient, status, body: string) =
   c.write("HTTP/1.1 " & status & "\r\nContent-Type: application/json\r\nContent-Length: " &
@@ -247,6 +266,22 @@ proc handleApi(c: var TlsClient, a: ApiArgs) =
   let u = parseUri(parts[1])
   var q = initTable[string, string]()
   for k, v in decodeQuery(u.query): q[k] = v
+  if isReadPath(u.path):
+    if not a.read:
+      c.respondJson("404 Not Found", status(404, "NotFound", "the read group is not enabled (--api-read)"))
+      return
+    var err = ""
+    case parseReadRoute(u.path)
+    of rrGroup: c.respondJson("200 OK", ReadGroupDoc)
+    of rrResources: c.respondJson("200 OK", ReadResourcesDoc)
+    of rrSeries: c.serveSeries(a.dir)
+    of rrRanges: err = c.serveRange(a.dir, q)
+    of rrWorkloads: err = c.serveLanes(a.dir, true, q)
+    of rrNodes: err = c.serveLanes(a.dir, false, q)
+    of rrNone:
+      c.respondJson("404 Not Found", status(404, "NotFound", "the server could not find the requested resource"))
+    if err.len > 0: c.respondJson("400 Bad Request", status(400, "BadRequest", err))
+    return
   let want = parseRoute(u.path)
   case want.route
   of rUnknown:

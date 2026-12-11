@@ -17,3 +17,23 @@ spec:
     port: {{ .Values.api.service.port | int64 }}
   caBundle: {{ required "api.apiService.caBundle is required when api.apiService.create is true" .Values.api.apiService.caBundle | quote }}
 {{- end }}
+{{- if and .Values.api.enabled .Values.api.read.enabled .Values.api.read.apiService.create }}
+---
+# The read API as an aggregated group (docs/read-api.md): a new name, it replaces nothing.
+apiVersion: apiregistration.k8s.io/v1
+kind: APIService
+metadata:
+  name: v1alpha1.ringstore.zystem.io
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+spec:
+  group: ringstore.zystem.io
+  version: v1alpha1
+  groupPriorityMinimum: {{ .Values.api.apiService.groupPriorityMinimum | int64 }}
+  versionPriority: {{ .Values.api.apiService.versionPriority | int64 }}
+  service:
+    name: {{ include "ringstore.fullname" . }}-api
+    namespace: {{ .Release.Namespace }}
+    port: {{ .Values.api.service.port | int64 }}
+  caBundle: {{ required "api.apiService.caBundle is required when api.read.apiService.create is true" .Values.api.apiService.caBundle | quote }}
+{{- end }}

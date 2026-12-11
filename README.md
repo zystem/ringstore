@@ -215,7 +215,7 @@ The list of all pages and their kinds is [docs/README.md](docs/README.md).
 | know why it works this way | [repair.md](docs/repair.md), [lanes.md](docs/lanes.md), [clock.md](docs/clock.md) |
 | install it | [deploy.md](docs/deploy.md), [helm.md](docs/helm.md), [static.md](docs/static.md) |
 | connect `kubectl top` and the HPA | [metrics-api.md](docs/metrics-api.md) |
-| read the data, or set a port | [bind.md](docs/bind.md), [format.md](docs/format.md), the top of `src/ringstore.nim` |
+| read the data, or set a port | [read-api.md](docs/read-api.md) (kubeconfig and RBAC), [bind.md](docs/bind.md), [format.md](docs/format.md), the top of `src/ringstore.nim` |
 | know when a replica is ready | [readiness.md](docs/readiness.md) |
 | contribute | `python3 -I tools/ci.py` builds and tests; `python3 -I tools/helm_check.py` checks the chart; `python3 -I tools/docs_check.py` checks the docs |
 

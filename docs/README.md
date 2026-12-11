@@ -12,6 +12,7 @@ that works), **how-to** (one task), **reference** (complete, dry), **explanation
 | [static.md](static.md) | how-to | the static musl binary and the image |
 | [metrics-api.md](metrics-api.md) | reference, with steps | the `metrics.k8s.io` API, its settings, registering it |
 | [bind.md](bind.md) | reference | where the read API listens |
+| [read-api.md](read-api.md) | how-to and reference | read the data with a kubeconfig and RBAC (an aggregated API) |
 | [readiness.md](readiness.md) | reference, with one how-to | `/readyz` and the probe |
 | [format.md](format.md) | reference | the data files |
 | [repair.md](repair.md) | explanation, with a wire reference | how replicas fill each other's gaps |

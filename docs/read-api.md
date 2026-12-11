@@ -1,0 +1,119 @@
+# Reading the data with a kubeconfig and RBAC
+
+Kind: how-to (the steps) and reference (the resources). The read API of the
+replica port (`--listen`, [bind.md](bind.md)) needs a client certificate from
+the CA of the replicas. This page is the other door: the same answers as an
+aggregated Kubernetes API, so that **the API server** authenticates the reader
+with their kubeconfig and authorizes them with RBAC. Off unless `--api-read`
+is given.
+
+## How it works
+
+The metrics API ([metrics-api.md](metrics-api.md)) already sits behind the
+aggregator. With `--api-read` the same listener, on `--api-port`, also serves a
+second group, **`ringstore.zystem.io/v1alpha1`**. A reader calls the API
+server with their own credentials; the API server checks, before it passes the
+request on, that they may `list` the resource; then it calls the replica with
+the certificate of the front proxy, which the replica checks as for the
+metrics API (the CA `--api-client-ca`, the names `--api-allowed-names`). The
+replica itself does no check of the reader: the RBAC decision is the API
+server's. A reader with no role gets `Forbidden` from the API server, and the
+replica never sees the request.
+
+| Resource | `GET` | Answers | Parameters |
+|---|---|---|---|
+| `series` | `/apis/ringstore.zystem.io/v1alpha1/series` | the keys of the series, one per line, fields by tab (`ccpu\tnode\tnamespace\tpod\tcontainer`) | none |
+| `ranges` | `.../ranges?key=K` | `UNIX_SECONDS VALUE` lines | `key` (required, fields by tab), `from`, `to`, `level` (0 to 9), `agg` (`last`, `min`, `max`, `avg`) |
+| `workloads` | `.../workloads?namespace=&kind=&name=&metric=` | the lanes of a workload ([lanes.md](lanes.md)) | the four named (required); `container`, `from`, `to`, `level`, `agg`, `grace` |
+| `nodes` | `.../nodes?node=&metric=` | the lanes of the pods of a node, or the node's own series | `node` and `metric` (required); the same optional ones |
+
+The bodies are **text, as on the replica port**, not JSON; only discovery
+(`/apis/ringstore.zystem.io`, `/apis/ringstore.zystem.io/v1alpha1`) and errors
+are JSON. A wrong request is a `Status` with code 400 and the reason (`key is
+required`, `bad level or agg`, `bad or missing parameter`); a path of the group
+that does not exist is 404; with the group off (`--api-read` not given) every
+path of it is a 404 that names the flag. Every resource has the one verb
+`list`, whatever the path form.
+
+## Steps
+
+1. Turn it on. With the Helm chart ([helm.md](helm.md)) the metrics API must be
+   on too, because the read group uses its port and its certificate:
+
+   ```bash
+   helm upgrade --install ringstore oci://ghcr.io/zystem/charts/ringstore \
+     --version 0.1.0 --namespace monitoring --reuse-values \
+     --set api.read.enabled=true --set api.read.apiService.create=true
+   ```
+
+   `api.read.apiService.create` makes the `APIService`
+   `v1alpha1.ringstore.zystem.io`; it needs `api.apiService.caBundle` (the CA
+   that signed the certificate in `api.existingSecret`, base64) and replaces
+   nothing: the name is new. Without the chart: add `--api-read` to the
+   replicas and apply an `APIService` like the one in
+   [../deploy/apiservice.yaml](../deploy/apiservice.yaml) for group
+   `ringstore.zystem.io` and version `v1alpha1`. This needs a chart that has
+   these values (a release after 0.1.0; the published 0.1.0 does not).
+2. Check that the API server reaches the replicas: `kubectl get apiservice
+   v1alpha1.ringstore.zystem.io` shows `AVAILABLE True`.
+3. **Grant a role.** The chart makes a ClusterRole named
+   `RELEASE-ringstore-NAMESPACE-reader` (the verb `list` on `series`, `ranges`,
+   `workloads` and `nodes` of the group) and binds it to nobody. Bind it to the
+   people who may read:
+
+   ```bash
+   kubectl create clusterrolebinding ringstore-readers \
+     --clusterrole=ringstore-monitoring-reader --group=sre
+   ```
+
+   (the name is `<fullname>-<namespace>-reader`; `kubectl get clusterrole | grep
+   reader`).
+4. Read, with the kubeconfig of that person:
+
+   ```bash
+   kubectl get --raw /apis/ringstore.zystem.io/v1alpha1/series | head -3
+   kubectl get --raw "/apis/ringstore.zystem.io/v1alpha1/ranges?key=$(printf 'ccpu\tNODE\tNS\tPOD\tCONTAINER' | jq -sRr @uri)&from=UNIX&to=UNIX"
+   ```
+
+   A person with no role sees `Error from server (Forbidden): series.ringstore.zystem.io is
+   forbidden: User "..." cannot list resource "series" in API group
+   "ringstore.zystem.io" at the cluster scope`.
+
+## What to know
+
+- **A reader of this group sees every namespace and pod name**, like a reader
+  of the replica port ([security.md](security.md)). Bind the role only to people
+  who may see all of them: there is no per-namespace role.
+- **Which replica answers is the Service's choice.** Replicas hold almost the
+  same data ([repair.md](repair.md)); two reads can differ in a value.
+- **One connection at a time** is served on `--api-port` by one thread, the
+  same as the metrics API: a long answer delays the HPA's read. Ask for a
+  range, not for years of level 0.
+- It is **not a streaming API** for a UI; the replica port with the client
+  certificate stays for tools that run inside the cluster network.
+- The group name is `ringstore.zystem.io` (a constant in
+  `src/ringstore/readapi.nim`); the group is `v1alpha1`: it may change before a
+  `v1`.
+
+## What was run
+
+**Tests (2026-12-11):** `tests/t_readapi.nim` (8 cases) through
+`tools/ci.py` (11 of 11 programs passed, also with `--asan`; statement
+coverage 83.8%): the routes, the discovery documents, the series, a range and the lanes of a
+workload and of a node equal to what the replica port answers for the same
+data, the 400 and 404 Status bodies, a client whose name is not allowed gets 403, a client from
+another CA or with none is refused; `tests/t_metricsapi.nim` checks that the group
+is a 404 without `--api-read`. `tools/helm_check.py` (18 cases) checks the new
+values.
+
+**Home cluster (2026-12-11):** Kubernetes 1.36, 6 nodes, 3 replicas from the
+local chart with the image built for the test, `api.read.enabled` and
+`api.read.apiService.create`, namespace removed at the end. The APIService was
+`Available`; metrics-server's `v1beta1.metrics.k8s.io` was not touched and still
+answered 6 nodes. As the administrator `kubectl get --raw` returned discovery
+and 462 series. Acting as a test user (`--as`) with no role: `Forbidden`. After
+a ClusterRoleBinding to the reader role: 462 series, a range of 8 values, 10
+lines of node lanes; a request with no `key` is a `BadRequest` with the reason.
+**Not run:** a person with a real kubeconfig of their own (the test used
+impersonation), a group binding, other Kubernetes versions, reads by an
+HPA-sized load.

@@ -1,0 +1,14 @@
+{{- if and .Values.api.enabled .Values.api.read.enabled }}
+# What a reader needs to be granted (a ClusterRoleBinding to a user or a group): the verbs the API server
+# checks on the read group (docs/read-api.md). Nothing is bound by the chart.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "ringstore.clusterName" . }}-reader
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["ringstore.zystem.io"]
+    resources: ["series", "ranges", "workloads", "nodes"]
+    verbs: ["list"]
+{{- end }}

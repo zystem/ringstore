@@ -42,6 +42,10 @@ api:
   maxAge: 180               # seconds: a series older than this is left out
   service:
     port: 443
+  read:
+    enabled: false          # also serve the read API as the aggregated group ringstore.zystem.io (docs/read-api.md): a kubeconfig and RBAC are enough
+    apiService:
+      create: false         # make the APIService of that group (a new name, it replaces nothing); needs api.apiService.caBundle
   apiService:
     create: false           # TAKES THE PLACE of metrics-server's APIService (same name)
     caBundle: ""            # required when create: base64 of the CA that signed api.existingSecret's tls.crt

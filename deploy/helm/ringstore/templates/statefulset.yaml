@@ -1,5 +1,8 @@
 {{- $tls := required "tls.existingSecret is required (ca.pem, tls.crt, tls.key: see docs/helm.md)" .Values.tls.existingSecret }}
 {{- $apiTls := "" }}
+{{- if and .Values.api.read.enabled (not .Values.api.enabled) }}
+{{- fail "api.read.enabled needs api.enabled (the read group is served on the API port)" }}
+{{- end }}
 {{- if .Values.api.enabled }}
 {{- $apiTls = required "api.existingSecret is required when api.enabled is true (ca.pem of the requestheader CA, tls.crt, tls.key)" .Values.api.existingSecret }}
 {{- end }}
@@ -75,6 +78,9 @@ spec:
             - --api-key=/api-tls/tls.key
             - --api-allowed-names={{ join "," .Values.api.allowedNames }}
             - --api-max-age={{ .Values.api.maxAge | int64 }}
+            {{- if .Values.api.read.enabled }}
+            - --api-read
+            {{- end }}
             {{- end }}
             {{- range .Values.extraArgs }}
             - {{ . | quote }}
