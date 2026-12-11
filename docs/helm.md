@@ -7,7 +7,7 @@ as [deploy/ringstore.yaml](../deploy/ringstore.yaml) (what a Pod needs is in
 
 **The chart and the image are published by a release**
 ([releasing.md](releasing.md)): `oci://ghcr.io/zystem/charts/ringstore` and
-`ghcr.io/zystem/ringstore`. **0.1.0 was published on 2026-12-11.** For an
+`ghcr.io/zystem/ringstore`. **0.1.0 and 0.1.1 were published on 2026-12-11** (the read group of [read-api.md](read-api.md) is in 0.1.1, not in 0.1.0). For an
 image you built yourself ([static.md](static.md)) install the chart from a
 checkout with `--set image.repository=YOUR/REGISTRY/ringstore`.
 

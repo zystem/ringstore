@@ -4,8 +4,8 @@ Kind: how-to (for the maintainer). What it makes: the image
 `ghcr.io/zystem/ringstore:X.Y.Z`, the chart `oci://ghcr.io/zystem/charts/ringstore`
 version `X.Y.Z` ([helm.md](helm.md)), and a GitHub release with the static
 binary, the chart, the SBOM and the VEX document, every one signed
-([verifying-releases.md](verifying-releases.md)). **The first release, 0.1.0, was made on
-2026-12-11.**
+([verifying-releases.md](verifying-releases.md)). **The first release, 0.1.0, and 0.1.1
+were made on 2026-12-11.**
 
 ## Steps
 
@@ -79,5 +79,5 @@ image. The packages were public at once (the chart pulled with no login). The
 checks of [verifying-releases.md](verifying-releases.md) were then run on the
 assets; the result is in that page. `tools/release.py --no-push` had been run
 before on a developer machine.
-**Not run:** a second release, the signing key of the second maintainer, a
+**2026-12-11, the release 0.1.1** (tag `v0.1.1` on `a4d27a4`, signed with the same key): the workflow ran once, 11 steps, all passed, 9 assets; [verifying-releases.md](verifying-releases.md) was run on the assets. **Not run:** a release with a different maintainer's key, the signing key of the second maintainer, a
 release with a vulnerability to name in the changelog.

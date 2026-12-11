@@ -5,7 +5,7 @@ year to 2027-12 (written 2026-12-11; dates are targets, not promises).
 
 ## To do
 
-1. **Done 2026-12-11: the first release `0.1.0`**, with the image and the chart
+1. **Done 2026-12-11: the first release `0.1.0`, and `0.1.1` the same day**, with the image and the chart
    in ghcr.io, signed keyless, with an SBOM, a VEX document and provenance
    ([releasing.md](releasing.md), [verifying-releases.md](verifying-releases.md)).
 2. **Verification of the code**: done on 2026-12-11: strict warnings and

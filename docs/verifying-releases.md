@@ -1,6 +1,6 @@
 # Verifying a release
 
-Kind: how-to (for the user). Run on the release 0.1.0 on 2026-12-11 (see the end
+Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11 (see the end
 of the page for what passed and what did not).
 
 Every release (a tag `vX.Y.Z`) is built by the release workflow on a
@@ -92,6 +92,10 @@ It prints `Good "git" signature for ... with ED25519 key SHA256:lW4afK66...`.
 The release assets are verified as above, independently of the tag.
 
 ## What was run
+
+**2026-12-11 on the release 0.1.1**, from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal; `cosign verify-blob` with the identity of the tag `v0.1.1` and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for the chart `ghcr.io/zystem/charts/ringstore:0.1.1` and the image `ghcr.io/zystem/ringstore:0.1.1`: passed; `gh attestation verify` passed for the binary, the chart `.tgz` and the image; the binary prints its usage; `helm show chart` with no login: version 0.1.1; `helm show values`: has `api.read`. **Not run for 0.1.1:** the install in a cluster, `git tag -v`.
+
+The record of 0.1.0:
 
 **2026-12-11 on the release 0.1.0**, from a fresh directory with files
 downloaded by `gh release download` (9 files), cosign from `~/go/bin`:
