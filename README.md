@@ -1,5 +1,7 @@
 # ringstore
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17991/badge)](https://www.bestpractices.dev/projects/17991)
+
 ringstore keeps the CPU and memory use of the nodes and containers of a
 Kubernetes cluster for days, in a few megabytes of memory, and answers
 `kubectl top` and the Horizontal Pod Autoscaler like metrics-server does.
@@ -225,9 +227,10 @@ Version 0.0.1. It ran on one 6-node Talos cluster (Kubernetes 1.36) with 3
 replicas, `kubectl top` and one HPA through the real aggregator, and a rolling
 update with volumes. What was run and what was not is at the end of each page.
 
-**Not written yet:** a troubleshooting page, an FAQ, a production checklist, a
-supported-versions page, a changelog, and a release (the chart and the image
-are not published). Not run: aarch64,
+**Not written yet:** a troubleshooting page, an FAQ, a production checklist. **No
+release has been made** (the chart and the image are not published); how one is
+made and verified is in [docs/releasing.md](docs/releasing.md) and
+[docs/verifying-releases.md](docs/verifying-releases.md), not yet run. Not run: aarch64,
 several clusters, clusters other than the one above.
 
 License: MIT ([LICENSE](LICENSE)).

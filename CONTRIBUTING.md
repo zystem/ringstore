@@ -5,6 +5,7 @@
 - **Coding standard**: the [Nim style guide](https://nim-lang.org/docs/nep1.html) (two-space indent, `camelCase` for procedures and variables, `PascalCase` for types), the style of the code around the change. The compiler builds without hints, and a change must add no new compiler warning. **What is enforced automatically**: the build and every test, on every pull request (`.github/workflows/ci.yml`). A style linter is not run yet: the project has no FLOSS tool for Nim's style that it enforces (not run).
 - **Tests**: a change of behaviour comes with a test that fails without it (`tests/t_*.nim`, `std/unittest`, results as JUnit XML). A fix of a bug comes with a regression test. The policy is in [docs/security.md](docs/security.md#tests).
 - **Documents**: one kind of page (tutorial, how-to, reference, explanation), a command with what it prints, what was and was not run, and a test that keeps the pages equal to the program (`tools/docs_check.py`). A new option or message needs its line in its page in the same change.
+- **Secrets and findings**: [docs/security-policies.md](docs/security-policies.md).
 - **Cryptography**: no primitive of our own; TLS is BearSSL ([docs/security.md](docs/security.md)).
 - **Commits**: a short subject saying what changed and why; [CHANGELOG.md](CHANGELOG.md) is kept for user-visible changes. A pull request is a small change that does one thing.
 - **Conduct**: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). **Governance and roles**: [GOVERNANCE.md](GOVERNANCE.md). **Roadmap**: [docs/roadmap.md](docs/roadmap.md).
