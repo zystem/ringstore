@@ -59,7 +59,7 @@ TLS with BearSSL (a fork with TLS 1.3, pinned to a commit). The program supports
 | zstd 1.5.7 | SHA-256 in `tools/fetch_zstd.py` | by hand, at each release; the zstd release notes |
 | GitHub Actions | a commit SHA in the workflows | Dependabot (`.github/dependabot.yml`) |
 
-There is no scanner for the Nim libraries: this is checked by hand at each release and written in [releasing.md](releasing.md) (not run yet; there has been no release).
+There is no scanner for the Nim libraries: this is checked by hand before each release, by the rules of [security-policies.md](security-policies.md) (not run yet; there has been no release).
 
 ## Tests
 

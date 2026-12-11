@@ -1,6 +1,8 @@
-# A release: a tag vX.Y.Z builds the static binary, runs every test, and pushes the image
-# ghcr.io/OWNER/ringstore:X.Y.Z and the chart oci://ghcr.io/OWNER/charts/ringstore (tools/release.py,
-# docs/releasing.md). The tag must match the version of deploy/helm/ringstore/Chart.yaml.
+# A release: a tag vX.Y.Z builds the static binary, runs every test, and publishes (tools/release.py,
+# docs/releasing.md): the image ghcr.io/OWNER/ringstore:X.Y.Z, the chart oci://ghcr.io/OWNER/charts/ringstore,
+# a GitHub release with the binary, the chart, the SBOM and the VEX document, all signed keyless with the
+# identity of this workflow (cosign), and build provenance attestations. The tag must match
+# deploy/helm/ringstore/Chart.yaml, and CHANGELOG.md must have a section for the version.
 name: release
 
 on:
@@ -15,19 +17,35 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
-      contents: read
-      packages: write
+      contents: write        # the GitHub release
+      packages: write        # the image and the chart
+      id-token: write        # the keyless signature and the attestation
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Install musl-gcc
         run: sudo apt-get install -y --no-install-recommends musl-tools
       - name: Build static and test
         run: python3 -I tools/ci.py --musl --install-nim "$RUNNER_TEMP/nim"
       - name: Check the chart
         run: python3 -I tools/helm_check.py
-      - name: Push the image and the chart
+      - name: Publish and sign
+        id: publish
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -I tools/release.py --version "${GITHUB_REF_NAME}"
+      - name: Provenance of the files
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            build/dist/ringstore-linux-amd64
+            build/dist/ringstore-*.tgz
+      - name: Provenance of the image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/ringstore
+          subject-digest: ${{ steps.publish.outputs.image_digest }}
+          push-to-registry: true

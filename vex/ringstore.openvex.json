@@ -1,0 +1,9 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/zystem/ringstore/blob/main/vex/ringstore.openvex.json",
+  "author": "zystem",
+  "role": "maintainer",
+  "timestamp": "2026-12-11T00:00:00Z",
+  "version": 1,
+  "statements": []
+}

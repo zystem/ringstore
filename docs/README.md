@@ -19,6 +19,8 @@ that works), **how-to** (one task), **reference** (complete, dry), **explanation
 | [clock.md](clock.md) | explanation, with a reference | which clock places a sample |
 | [architecture.md](architecture.md) | explanation | the parts of the program |
 | [security.md](security.md) | explanation, with requirements | what to expect, the threats, the assurance case |
+| [security-policies.md](security-policies.md) | reference | secrets, findings in dependencies and in the code |
+| [verifying-releases.md](verifying-releases.md) | how-to | check the signature, the hash and the provenance of a release |
 | [supported-versions.md](supported-versions.md) | reference | which versions get fixes |
 | [roadmap.md](roadmap.md) | explanation | what the project will and will not do |
 | [measurements/](measurements/) | record | what was measured, when |
