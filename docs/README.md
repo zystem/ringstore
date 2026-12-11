@@ -24,4 +24,5 @@ that works), **how-to** (one task), **reference** (complete, dry), **explanation
 | [verifying-releases.md](verifying-releases.md) | how-to | check the signature, the hash and the provenance of a release |
 | [supported-versions.md](supported-versions.md) | reference | which versions get fixes |
 | [roadmap.md](roadmap.md) | explanation | what the project will and will not do |
+| [recommendation-data-audit.md](recommendation-data-audit.md) | explanation | a review of the history data for resource recommendations, with findings |
 | [measurements/](measurements/) | record | what was measured, when |
