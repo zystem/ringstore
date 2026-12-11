@@ -2,8 +2,8 @@ apiVersion: v2
 name: ringstore
 description: A small metrics store for Kubernetes (CPU and memory of nodes and pods, replicated, with an optional metrics.k8s.io API).
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.1
+appVersion: "0.1.1"
 kubeVersion: ">=1.28.0-0"
 home: https://github.com/zystem/ringstore
 sources:

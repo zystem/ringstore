@@ -4,6 +4,10 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-11
+
+No publicly known vulnerability is fixed in it. The two parser faults and the buffer over-read below were found by the new fuzz tests and sanitizers, not reported by anyone. What it holds:
+
 - **Added** `--api-read`: the read API also as the aggregated group `ringstore.zystem.io/v1alpha1` on `--api-port`, so that a kubeconfig and an RBAC role are enough to read (`series`, `ranges`, `workloads`, `nodes`, the verb `list`); chart values `api.read.enabled` and `api.read.apiService.create`, and a reader ClusterRole ([docs/read-api.md](docs/read-api.md)).
 - **Fixed** the kubelet text parser: a line cut inside its labels or before its value read out of range, and a timestamp too big for an integer raised an unhandled `ValueError` (found by the new fuzz tests).
 - **Fixed** a read one byte past a buffer when the keys and the magic of a data file were turned into strings (`store.nim`; found by AddressSanitizer), and the TLS state of every client, which was never freed.
