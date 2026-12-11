@@ -5,9 +5,12 @@ Kind: how-to (the steps) and reference (the values). The chart is
 as [deploy/ringstore.yaml](../deploy/ringstore.yaml) (what a Pod needs is in
 [deploy.md](deploy.md)), with the settings as values.
 
-**There is no published image and no chart repository yet.** Build the image
-as [static.md](static.md) says, push it where your cluster can pull it, and
-install the chart from a checkout.
+**The chart and the image are published by a release**
+([releasing.md](releasing.md)): `oci://ghcr.io/zystem/charts/ringstore` and
+`ghcr.io/zystem/ringstore`. **No release has been cut yet (2026-12-11)**, so
+until then build the image as [static.md](static.md) says, push it where your
+cluster can pull it, and install the chart from a checkout with
+`--set image.repository=YOUR/REGISTRY/ringstore`.
 
 ## Install
 
@@ -69,7 +72,7 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 
 | Value | Default | Meaning |
 |---|---|---|
-| `image.repository` | none, **required** | the image, without the tag |
+| `image.repository` | `ghcr.io/zystem/ringstore` | the image, without the tag; must not be empty; set it for an image you built |
 | `image.tag` | the chart's `appVersion` | |
 | `image.pullPolicy`, `imagePullSecrets` | `IfNotPresent`, none | |
 | `replicaCount` | `3` | replicas fill each other's empty slots: use at least 2 |
