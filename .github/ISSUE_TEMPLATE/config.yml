@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/zystem/ringstore/security/advisories/new
+    about: Report it privately here. Do not put details of an unfixed problem into a public issue.
