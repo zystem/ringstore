@@ -26,6 +26,7 @@ proc rs_tls_version(t: RsTls): cuint
 proc rs_tls_write(t: RsTls; buf: ptr byte; len: csize_t): cint
 proc rs_tls_read(t: RsTls; buf: ptr byte; cap: csize_t): cint
 proc rs_tls_close(t: RsTls)
+proc rs_tls_free(t: RsTls)
 {.pop.}
 
 type
@@ -71,6 +72,18 @@ proc close*(c: var TlsClient) =
     rs_tls_close(c.raw)
     c.sock.close()
     c.open = false
+
+proc `=copy`(dest: var TlsClient, src: TlsClient) {.error: "a TlsClient owns its TLS state and is not copied".}
+
+proc `=destroy`(c: TlsClient) =
+  ## Closes a session that is still open and frees the TLS state (found by LeakSanitizer: it was never freed).
+  if pointer(c.raw) != nil:
+    if c.open:
+      rs_tls_close(c.raw)
+      try: c.sock.close()
+      except CatchableError: discard
+    rs_tls_free(c.raw)
+  `=destroy`(c.sock)         # a custom destructor leaves the fields to us
 
 proc connect*(c: var TlsClient, host: string, port: int, serverName: string,
               timeoutMs = 10_000) =

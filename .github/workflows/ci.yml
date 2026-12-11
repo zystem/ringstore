@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Build and test
         run: python3 -I tools/ci.py --install-nim "$RUNNER_TEMP/nim"
+      - name: Check the build flags
+        run: python3 -I tools/build_check.py --nim "$RUNNER_TEMP/nim/nim-2.4.0/bin/nim"
       - name: Keep the test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -91,4 +93,63 @@ jobs:
         with:
           name: junit-docs
           path: build/docs_check.xml
+          if-no-files-found: error
+
+  # The same tests built with AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer (leaks are errors):
+  # docs/security.md. Not a required check.
+  asan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test with the sanitizers
+        run: python3 -I tools/ci.py --asan --install-nim "$RUNNER_TEMP/nim"
+      - name: Keep the test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-asan
+          path: build/*.xml
+          if-no-files-found: error
+
+  # Statement coverage of src/ by the tests, at least 80% (tools/coverage.py). Not a required check.
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Measure the coverage
+        run: python3 -I tools/coverage.py --min 80 --install-nim "$RUNNER_TEMP/nim"
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: |
+            build/coverage.json
+            build/coverage.xml
+          if-no-files-found: error
+
+  # The static binary built twice gives the same bytes (tools/repro_check.py). Not a required check.
+  repro:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install musl-gcc
+        run: sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build twice and compare
+        run: python3 -I tools/repro_check.py --install-nim "$RUNNER_TEMP/nim"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repro
+          path: build/repro_check.xml
           if-no-files-found: error

@@ -62,6 +62,7 @@ proc parseLine*(line: openArray[char], s: var Sample): bool =
       if i < line.len and line[i] == ',': inc i
     inc i                           # }
   while i < line.len and line[i] == ' ': inc i
+  if i >= line.len: return false    # a line cut inside its labels, or with no value
   let used = parseFloat(line.toOpenArray(i, line.len - 1), s.value)
   if used == 0: return false
   i += used
@@ -69,5 +70,8 @@ proc parseLine*(line: openArray[char], s: var Sample): bool =
   s.tsMs = 0
   if i < line.len:
     var ts: BiggestInt
-    if parseBiggestInt(line.toOpenArray(i, line.len - 1), ts) > 0: s.tsMs = ts
+    try:
+      if parseBiggestInt(line.toOpenArray(i, line.len - 1), ts) > 0: s.tsMs = ts
+    except ValueError:
+      return false                  # a timestamp that does not fit: the line is not trusted
   true

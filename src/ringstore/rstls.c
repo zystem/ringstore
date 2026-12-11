@@ -270,3 +270,19 @@ void rs_tls_close(rs_tls *t) {
     if (t->fd >= 0) br_sslio_close(&t->ioc);
     t->fd = -1;
 }
+
+/* Free what rs_tls_new and the set functions allocated. The object must not be used afterwards. The Nim side
+ * calls it from the destructor of the client, after closing a session that is still open. */
+void rs_tls_free(rs_tls *t) {
+    if (t == NULL) return;
+    free((void *)t->ta.dn.data);
+    if (t->ta.pkey.key_type == BR_KEYTYPE_EC) {
+        free((void *)t->ta.pkey.key.ec.q);
+    } else if (t->ta.pkey.key_type == BR_KEYTYPE_RSA) {
+        free((void *)t->ta.pkey.key.rsa.n);
+        free((void *)t->ta.pkey.key.rsa.e);
+    }
+    free(t->key.x);
+    free(t->chain.data);
+    free(t);
+}

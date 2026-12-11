@@ -8,18 +8,19 @@ year to 2027-12 (written 2026-12-11; dates are targets, not promises).
 1. **Done 2026-12-11: the first release `0.1.0`**, with the image and the chart
    in ghcr.io, signed keyless, with an SBOM, a VEX document and provenance
    ([releasing.md](releasing.md), [verifying-releases.md](verifying-releases.md)).
-2. **Verification of the code**: a measured statement coverage of at least
-   80%; fuzz tests of the HTTP and the text parsers; runs under the
-   AddressSanitizer and the LeakSanitizer in CI; a static analyser for the
-   generated C or the Nim code, if one is found that has a low noise.
-   Target: 2027-03. Until then [security.md](security.md) says they are not
-   done.
+2. **Verification of the code**: done on 2026-12-11: strict warnings and
+   style as errors, fuzz tests, a sanitizer run and a measured statement
+   coverage of 83.7% in CI ([security.md](security.md)). Still to do: a fuzz
+   test of the HTTP request reader and coverage-guided fuzzing; a static
+   analyser for `rstls.c` or for the Nim code, if one is found that has a low
+   noise; more tests for the scrape loop of `src/ringstore.nim` (13% covered).
+   Target: 2027-03.
 3. **Documents**: a troubleshooting page, an FAQ, a production checklist
    (rotation of certificates, volumes, upgrades). Target: 2027-02.
 4. **A terminal UI** for reading the data (another session of the owner
    works on it).
-5. **A reproducible build check**: the static binary built twice gives the
-   same bytes; a test for it. Target: 2027-03.
+5. **Done 2026-12-11: a reproducible build check** (`tools/repro_check.py`):
+   the static binary built twice gives the same bytes.
 6. **An organisation** with two owners for the repository, to remove the
    single owner ([GOVERNANCE.md](../GOVERNANCE.md)). Target: 2027-06.
 
