@@ -49,7 +49,7 @@ path of it is a 404 that names the flag. Every resource has the one verb
 
    ```bash
    helm upgrade --install ringstore oci://ghcr.io/zystem/charts/ringstore \
-     --version 0.1.0 --namespace monitoring --reuse-values \
+     --version 0.1.1 --namespace monitoring --reuse-values \
      --set api.read.enabled=true --set api.read.apiService.create=true
    ```
 
@@ -60,7 +60,7 @@ path of it is a 404 that names the flag. Every resource has the one verb
    replicas and apply an `APIService` like the one in
    [../deploy/apiservice.yaml](../deploy/apiservice.yaml) for group
    `ringstore.zystem.io` and version `v1alpha1`. This needs a chart that has
-   these values (a release after 0.1.0; the published 0.1.0 does not).
+   these values (the published 0.1.1 and later; 0.1.0 does not).
 2. Check that the API server reaches the replicas: `kubectl get apiservice
    v1alpha1.ringstore.zystem.io` shows `AVAILABLE True`.
 3. **Grant a role.** The chart makes a ClusterRole named

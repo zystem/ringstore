@@ -2,8 +2,8 @@
 
 Kind: reference.
 
-**The only release is 0.1.0 (2026-12-11).** It is the latest release, so it is
-the supported one; the head of `main` is supported for development only.
+**The latest release is 0.1.1 (2026-12-11); the first one, 0.1.0, was published the same day.** 0.1.1 is
+the supported one, and 0.1.0 for 30 days after it, for High and Critical security problems only; the head of `main` is supported for development only.
 
 | What | Supported | Notes |
 |---|---|---|
