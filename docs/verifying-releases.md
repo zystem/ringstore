@@ -69,11 +69,27 @@ attestation; `gh attestation verify` on them says "Not Found", as expected.
 ## The tag
 
 The tag `vX.Y.Z` is an annotated tag signed with an SSH key by the maintainer
-who made the release (`git tag -v vX.Y.Z` with the allowed signers below). The
-public keys of the maintainers:
+who made the release. The public keys of the maintainers:
 
-- `zystem`: to be added with the first release.
+- `zystem`:
+
+  ```
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPp5WWSw0xFjlzPEtln90NY8dc7MUvkun/14yTINPM/
+  ```
+
+  fingerprint `SHA256:lW4afK66UsIcTD4xXiwz2vutEsLvEYqYk+pTx+MuPHo`; the same key
+  is published on https://github.com/zystem.keys.
 - `Juliesergienko`: to be added when they make a release.
+
+To check a tag:
+
+```bash
+echo "10708003+zystem@users.noreply.github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPp5WWSw0xFjlzPEtln90NY8dc7MUvkun/14yTINPM/" > allowed_signers
+git -c gpg.ssh.allowedSignersFile=allowed_signers tag -v vX.Y.Z
+```
+
+It prints `Good "git" signature for ... with ED25519 key SHA256:lW4afK66...`.
+The release assets are verified as above, independently of the tag.
 
 ## What was run
 
