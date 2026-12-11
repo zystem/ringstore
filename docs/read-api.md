@@ -22,10 +22,17 @@ replica never sees the request.
 
 | Resource | `GET` | Answers | Parameters |
 |---|---|---|---|
-| `series` | `/apis/ringstore.zystem.io/v1alpha1/series` | the keys of the series, one per line, fields by tab (`ccpu\tnode\tnamespace\tpod\tcontainer`) | none |
+| `series` | `/apis/ringstore.zystem.io/v1alpha1/series` | the keys of the series, one per line, fields by tab (`ccpu\tnode\tnamespace\tpod\tcontainer`) | `level` (0 by default), `from`, `to` (unix seconds; no bound by default) |
 | `ranges` | `.../ranges?key=K` | `UNIX_SECONDS VALUE` lines | `key` (required, fields by tab), `from`, `to`, `level` (0 to 9), `agg` (`last`, `min`, `max`, `avg`) |
 | `workloads` | `.../workloads?namespace=&kind=&name=&metric=` | the lanes of a workload ([lanes.md](lanes.md)) | the four named (required); `container`, `from`, `to`, `level`, `agg`, `grace` |
 | `nodes` | `.../nodes?node=&metric=` | the lanes of the pods of a node, or the node's own series | `node` and `metric` (required); the same optional ones |
+
+**`series` and the level.** With no parameter it lists the series of level 0, the raw files, as before. A series
+whose raw files are gone (a pod that ended long ago) is listed only on a coarser level: ask `series?level=1`, then
+read its old minimum and maximum with `ranges?key=...&level=1&agg=max`. `from` and `to` keep the series that are in
+a file overlapping that time; a file is taken whole, so a level 1 file (8 h at the default step) can list a series
+that has no sample at the exact time asked. A level above 9 or a value that is not a number is a 400 with the reason
+(`bad level`, `from, to and level must be numbers`). Added after 0.1.1.
 
 The bodies are **text, as on the replica port**, not JSON; only discovery
 (`/apis/ringstore.zystem.io`, `/apis/ringstore.zystem.io/v1alpha1`) and errors

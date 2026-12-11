@@ -4,6 +4,8 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Added** `series?level=&from=&to=` (both `GET /v1/series` and the `series` resource of the read group): a series whose raw files have expired is found on a coarser level. Without parameters the answer is unchanged.
+
 ## 0.1.1 - 2026-12-11
 
 No publicly known vulnerability is fixed in it. The two parser faults and the buffer over-read below were found by the new fuzz tests and sanitizers, not reported by anyone. What it holds:

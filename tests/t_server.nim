@@ -61,6 +61,10 @@ suite "server":
     let (s2, series) = c2.fetch("/v1/series")
     check s2 == 200
     check series == @["ccpu\tn1\tns\tp\tc"]
+    var cl1 = client("ca.pem", "node.pem", "node.key")
+    check cl1.fetch("/v1/series?level=1") == (200, newSeq[string]())
+    var clx = client("ca.pem", "node.pem", "node.key")
+    check clx.fetch("/v1/series?level=x")[0] == 400
     var c3 = client("ca.pem", "node.pem", "node.key")
     let fromS = (base + 5) * step
     let toS = (base + 7) * step
