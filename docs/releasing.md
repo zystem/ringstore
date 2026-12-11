@@ -4,8 +4,8 @@ Kind: how-to (for the maintainer). What it makes: the image
 `ghcr.io/zystem/ringstore:X.Y.Z`, the chart `oci://ghcr.io/zystem/charts/ringstore`
 version `X.Y.Z` ([helm.md](helm.md)), and a GitHub release with the static
 binary, the chart, the SBOM and the VEX document, every one signed
-([verifying-releases.md](verifying-releases.md)). **No release has been cut
-yet (2026-12-11).**
+([verifying-releases.md](verifying-releases.md)). **The first release, 0.1.0, was made on
+2026-12-11.**
 
 ## Steps
 
@@ -70,13 +70,14 @@ list of files, and `--no-push: nothing was sent, nothing was signed`.
 
 ## What was run
 
-**2026-12-11:** `tools/release.py --version 0.1.0 --no-push` on a developer
-machine, with a changelog section made for the test and then restored: the
-image built (it starts and prints its usage), the chart packaged with `LICENSE`
-inside, the SBOM written with 4 packages; `--version 0.2.0` is refused because
-`Chart.yaml` says 0.1.0; without the changelog section it stops.
-**Not run:** the workflow, a push to `ghcr.io`, cosign signing, the attestations,
-the GitHub release, the visibility of the packages, `helm show chart` from the
-registry. The first release is the first run of all of them, and this page and
-[verifying-releases.md](verifying-releases.md) must be corrected for what
-breaks.
+**2026-12-11, the release 0.1.0** (tag `v0.1.0` on `45e6d1c`, signed with the
+SSH key of `zystem`; `git tag -v` with the allowed signers: good signature).
+The workflow ran once, 11 steps, all passed: the static build and every test,
+the chart check, `tools/release.py` (push of the image and the chart, signing,
+the GitHub release with 9 assets), and the attestations of the files and of the
+image. The packages were public at once (the chart pulled with no login). The
+checks of [verifying-releases.md](verifying-releases.md) were then run on the
+assets; the result is in that page. `tools/release.py --no-push` had been run
+before on a developer machine.
+**Not run:** a second release, the signing key of the second maintainer, a
+release with a vulnerability to name in the changelog.

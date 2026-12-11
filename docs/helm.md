@@ -7,10 +7,9 @@ as [deploy/ringstore.yaml](../deploy/ringstore.yaml) (what a Pod needs is in
 
 **The chart and the image are published by a release**
 ([releasing.md](releasing.md)): `oci://ghcr.io/zystem/charts/ringstore` and
-`ghcr.io/zystem/ringstore`. **No release has been cut yet (2026-12-11)**, so
-until then build the image as [static.md](static.md) says, push it where your
-cluster can pull it, and install the chart from a checkout with
-`--set image.repository=YOUR/REGISTRY/ringstore`.
+`ghcr.io/zystem/ringstore`. **0.1.0 was published on 2026-12-11.** For an
+image you built yourself ([static.md](static.md)) install the chart from a
+checkout with `--set image.repository=YOUR/REGISTRY/ringstore`.
 
 ## Install
 
@@ -130,6 +129,15 @@ APIService made by `api.apiService.create` was checked by the API server
 with a dry-run `create` under another group name (accepted), not created
 (the real one is metrics-server's).
 
+**Home cluster (2026-12-11), the published release 0.1.0**, Helm 3.20.0, the
+same cluster: the same steps with `oci://ghcr.io/zystem/charts/ringstore
+--version 0.1.0` and `ghcr.io/zystem/ringstore:0.1.0` (the cluster pulled the
+image with no pull secret): `helm install` with volumes and the API on
+returned with 3 of 3 `Ready` and 3 volumes `Bound`; the API answered the 6
+nodes and a pod query with `labelSelector`; `helm upgrade` took 69 s and ended
+with 3 of 3 `Ready` and the new argument; `helm uninstall` removed the cluster
+role and left the 3 volumes (the test namespace was then deleted).
+
 **Not run:** `api.apiService.create=true` for real; other Kubernetes or Helm
-versions; a chart repository or an OCI push (none exists); a restart of
+versions; a restart of
 all replicas with `persistence.enabled` off; a renewal of the certificates.

@@ -49,14 +49,12 @@ API on `--listen` (and the repair calls between replicas), and, only when
 Needs Helm 3.13 or newer (`--dry-run=server`), `kubectl`, `openssl`, and a
 cluster whose kubelets answer `/metrics/resource` (every current one does).
 
-> **Not published yet (2026-12-11).** No release has been cut, so
-> `oci://ghcr.io/zystem/charts/ringstore` and the image
-> `ghcr.io/zystem/ringstore` do not answer today. Until the first release,
-> build the image yourself ([docs/static.md](docs/static.md)), push it to a
-> registry your cluster can pull from, and use the chart from a checkout:
-> replace the `oci://...` address and `--version` below with
-> `deploy/helm/ringstore`, and add `--set image.repository=YOUR/REGISTRY/ringstore`.
-> The commands below were run that way only (see [docs/helm.md](docs/helm.md)).
+> **Published: 0.1.0 (2026-12-11).** The chart `oci://ghcr.io/zystem/charts/ringstore`
+> and the image `ghcr.io/zystem/ringstore:0.1.0` are public and signed
+> ([docs/verifying-releases.md](docs/verifying-releases.md)). The commands below
+> were run on 2026-12-11 on one 6-node cluster with this chart and image
+> (install with volumes and the metrics API, upgrade, uninstall; see
+> [docs/helm.md](docs/helm.md)).
 
 **1. The identity of the replicas**, one certificate named `ringstore` and its
 CA, in a Secret. The commands print nothing, except the last one
@@ -223,14 +221,13 @@ The list of all pages and their kinds is [docs/README.md](docs/README.md).
 
 ## Status
 
-Version 0.0.1. It ran on one 6-node Talos cluster (Kubernetes 1.36) with 3
+Version 0.1.0 (2026-12-11, the first release). It ran on one 6-node Talos cluster (Kubernetes 1.36) with 3
 replicas, `kubectl top` and one HPA through the real aggregator, and a rolling
 update with volumes. What was run and what was not is at the end of each page.
 
-**Not written yet:** a troubleshooting page, an FAQ, a production checklist. **No
-release has been made** (the chart and the image are not published); how one is
-made and verified is in [docs/releasing.md](docs/releasing.md) and
-[docs/verifying-releases.md](docs/verifying-releases.md), not yet run. Not run: aarch64,
+**Not written yet:** a troubleshooting page, an FAQ, a production checklist.
+How a release is made and verified: [docs/releasing.md](docs/releasing.md),
+[docs/verifying-releases.md](docs/verifying-releases.md). Not run: aarch64,
 several clusters, clusters other than the one above.
 
 License: MIT ([LICENSE](LICENSE)).
