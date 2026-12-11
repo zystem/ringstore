@@ -110,10 +110,63 @@ def check_xml(path: Path) -> list[str]:
     return problems
 
 
+# Warnings that are errors, and the style check (docs/security-policies.md). A change that adds one of
+# them does not build.
+STRICT_WARNINGS = (
+    "Deprecated ConfigDeprecated UnusedImport XIsNeverRead XmightNotBeenInit UnreachableCode UnreachableElse "
+    "ResultShadowed ObservableStores UnsafeDefault UnsafeSetLen CaseTransition EachIdentIsTuple CastSizes "
+    "CstringConv PtrToCstringConv ImplicitRangeConversion UnnamedBreak ImplicitDefaultValue "
+    "InheritFromException GcUnsafe Uninit ProveInit StmtListLambda BareExcept UnsafeCode "
+    "IgnoredSymbolInjection StdPrefix").split()
+
+
+def strict_flags() -> list:
+    return ["--styleCheck:error"] + [f"--warningAsError:{n}:on" for n in STRICT_WARNINGS]
+
+
+def env_flags(env) -> list:
+    """The C compiler and the flags of the environment, as the build honours them: CC (the compiler and the
+    linker), CFLAGS (the compiler), LDFLAGS (the linker); what is not set is left to Nim's defaults."""
+    flags = []
+    if env.get("CC"):
+        flags += [f"--gcc.exe:{env['CC']}", f"--gcc.linkerexe:{env['CC']}"]
+    if env.get("CFLAGS"):
+        flags.append(f"--passC:{env['CFLAGS']}")
+    if env.get("LDFLAGS"):
+        flags.append(f"--passL:{env['LDFLAGS']}")
+    return flags
+
+
+ASAN_FLAGS = ["-d:useMalloc", "--mm:orc",
+              "--passC:-fsanitize=address,undefined -fno-omit-frame-pointer -g",
+              "--passL:-fsanitize=address,undefined"]
+ASAN_ENV = {"ASAN_OPTIONS": "detect_leaks=1", "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"}
+MMAP_RND = Path("/proc/sys/vm/mmap_rnd_bits")
+
+
+def check_mmap_rnd() -> None:
+    """An ASan binary built with an old libasan crashes at start now and then, with AddressSanitizer:DEADLYSIGNAL,
+    when vm.mmap_rnd_bits is above 28. Stop when it is; say so when it cannot be read (it may be readable by root
+    only). A crashed start is a failure of the run here, never a result and never counted as a pass."""
+    try:
+        bits = int(MMAP_RND.read_text())
+    except (OSError, ValueError):
+        print("ci: vm.mmap_rnd_bits cannot be read here: NOT checked; a start that crashes with DEADLYSIGNAL "
+              "is reported as a failure", flush=True)
+        return
+    if bits > 28:
+        sys.exit(f"ci: vm.mmap_rnd_bits is {bits}, above 28: an ASan binary can crash at start. "
+                 "As root: sysctl vm.mmap_rnd_bits=28 (a kernel setting, done by the owner)")
+    print(f"ci: vm.mmap_rnd_bits is {bits}", flush=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--install-nim", type=Path)
     ap.add_argument("--nim-bearssl", type=Path)
+    ap.add_argument("--asan", action="store_true",
+                    help="build the tests with AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer "
+                         "(leaks are errors) and run them; the binary is not built")
     ap.add_argument("--musl", action="store_true",
                     help="build the binary and the tests static against musl (tools/static.py)")
     a = ap.parse_args()
@@ -122,7 +175,8 @@ def main() -> int:
     nim = str(install_nim(a.install_nim.resolve())) if a.install_nim else "nim"
     bearssl = (a.nim_bearssl.resolve() if a.nim_bearssl
                else fetch_bearssl(BUILD / "deps" / "nim-bearssl"))
-    common = [nim, "c", "--hints:off", f"--path:{ROOT / 'src'}", f"--path:{bearssl}"]
+    common = [nim, "c", "--hints:off", f"--path:{ROOT / 'src'}", f"--path:{bearssl}",
+              *strict_flags(), *env_flags(os.environ)]
     if a.musl:
         sys.path.insert(0, str(ROOT / "tools"))   # python -I does not add it
         import static
@@ -130,9 +184,16 @@ def main() -> int:
         print("ci: building static against musl", flush=True)
     run([nim, "--version"])
 
-    # the binary, as it is measured
-    run(common + ["-d:release", "--mm:orc", "-d:useMalloc",
-                  f"-o:{BUILD / ('ringstore-musl' if a.musl else 'ringstore')}", ROOT / "src" / "ringstore.nim"], cwd=ROOT)
+    if a.asan:
+        if a.musl:
+            sys.exit("ci: --asan and --musl do not go together (the sanitizers need glibc)")
+        check_mmap_rnd()
+        common += ASAN_FLAGS
+    else:
+        # the binary, as it is measured
+        run(common + ["-d:release", "--mm:orc", "-d:useMalloc",
+                      f"-o:{BUILD / ('ringstore-musl' if a.musl else 'ringstore')}", ROOT / "src" / "ringstore.nim"],
+            cwd=ROOT)
 
     failed = {}
     tests = sorted((ROOT / "tests").glob("t_*.nim"))
@@ -140,7 +201,7 @@ def main() -> int:
         sys.exit("ci: no tests/t_*.nim")
     for t in tests:
         name = t.stem
-        exe = BUILD / name
+        exe = BUILD / (f"asan_{name}" if a.asan else name)
         xml = BUILD / f"{name}.xml"
         xml.unlink(missing_ok=True)
         try:
@@ -150,7 +211,8 @@ def main() -> int:
             continue
         print("+", exe, flush=True)
         try:
-            status = subprocess.run([exe], cwd=ROOT, timeout=TEST_TIMEOUT).returncode
+            status = subprocess.run([exe], cwd=ROOT, timeout=TEST_TIMEOUT,
+                                    env={**os.environ, **(ASAN_ENV if a.asan else {})}).returncode
         except subprocess.TimeoutExpired:
             status = None
         problems = check_xml(xml)

@@ -89,16 +89,16 @@ suite "windowed history":
     let w = history(dir, "pmem\x1fn1\x1fns\x1fp\x1f", fromS = sec(45), toS = sec(200))
     check w == all.filterIt(it[0] >= sec(45) and it[0] <= sec(200))
 
-let D = (kind: "Deployment", name: "web")
-let S = (kind: "StatefulSet", name: "db")
-let A = (kind: "DaemonSet", name: "agent")
+let depWeb = (kind: "Deployment", name: "web")
+let stsDb = (kind: "StatefulSet", name: "db")
+let dsAgent = (kind: "DaemonSet", name: "agent")
 
 suite "lanes":
   test "a 1-replica Deployment through a rolling update is one lane":
     # web-1 on n1 to 99; web-2 (a new ReplicaSet) on n2 from 90: overlap 100 s
     build(@[("pmem", "n1", "ns", "web-a-1", "", 0'i64, 99'i64, 1000.0),
             ("pmem", "n2", "ns", "web-b-2", "", 90'i64, 199'i64, 2000.0)],
-          @[("ns", "web-a-1", D), ("ns", "web-b-2", D)])
+          @[("ns", "web-a-1", depWeb), ("ns", "web-b-2", depWeb)])
     let ls = lines(proc (e: LineEmit) = workloadLines(dir, "ns", "Deployment", "web", q("pmem"), e))
     check heads(ls) == @["lane ns Deployment web 0 -",
                          "piece web-a-1 n1 " & $sec(0) & " " & $sec(89),
@@ -111,7 +111,7 @@ suite "lanes":
     build(@[("pmem", "n1", "ns", "web-a-1", "", 0'i64, 199'i64, 0.0),
             ("pmem", "n2", "ns", "web-a-2", "", 0'i64, 99'i64, 0.0),
             ("pmem", "n2", "ns", "web-a-3", "", 170'i64, 199'i64, 0.0)],
-          @[("ns", "web-a-1", D), ("ns", "web-a-2", D), ("ns", "web-a-3", D)])
+          @[("ns", "web-a-1", depWeb), ("ns", "web-a-2", depWeb), ("ns", "web-a-3", depWeb)])
     let h = heads(lines(proc (e: LineEmit) =
       workloadLines(dir, "ns", "Deployment", "web", q("pmem"), e)))
     check h == @["lane ns Deployment web 0 -",
@@ -123,7 +123,7 @@ suite "lanes":
   test "a pod that starts while all lanes are busy for longer than grace gets a new lane":
     build(@[("pmem", "n1", "ns", "web-a-1", "", 0'i64, 299'i64, 0.0),
             ("pmem", "n2", "ns", "web-a-2", "", 100'i64, 299'i64, 0.0)],
-          @[("ns", "web-a-1", D), ("ns", "web-a-2", D)])
+          @[("ns", "web-a-1", depWeb), ("ns", "web-a-2", depWeb)])
     let h = heads(lines(proc (e: LineEmit) =
       workloadLines(dir, "ns", "Deployment", "web", q("pmem"), e)))
     check h.filterIt(it.startsWith("lane")) ==
@@ -133,7 +133,7 @@ suite "lanes":
     build(@[("pmem", "n1", "ns", "db-0", "", 0'i64, 99'i64, 0.0),
             ("pmem", "n2", "ns", "db-0", "", 120'i64, 199'i64, 0.0),
             ("pmem", "n2", "ns", "db-1", "", 0'i64, 199'i64, 0.0)],
-          @[("ns", "db-0", S), ("ns", "db-1", S)])
+          @[("ns", "db-0", stsDb), ("ns", "db-1", stsDb)])
     let h = heads(lines(proc (e: LineEmit) =
       workloadLines(dir, "ns", "StatefulSet", "db", q("pmem"), e)))
     check h == @["lane ns StatefulSet db 0 -",
@@ -147,7 +147,7 @@ suite "lanes":
             ("cmem", "n1", "ns", "agent-x", "side", 0'i64, 99'i64, 0.0),
             ("cmem", "n1", "ns", "agent-y", "main", 110'i64, 199'i64, 0.0),
             ("cmem", "n2", "ns", "agent-z", "main", 0'i64, 199'i64, 0.0)],
-          @[("ns", "agent-x", A), ("ns", "agent-y", A), ("ns", "agent-z", A)])
+          @[("ns", "agent-x", dsAgent), ("ns", "agent-y", dsAgent), ("ns", "agent-z", dsAgent)])
     let h = heads(lines(proc (e: LineEmit) =
       workloadLines(dir, "ns", "DaemonSet", "agent", q("cmem"), e)))
     check h == @["lane ns DaemonSet agent n1 main",
@@ -164,7 +164,7 @@ suite "lanes":
   test "the window cuts pieces and numbers lanes inside it":
     build(@[("pmem", "n1", "ns", "web-a-1", "", 0'i64, 99'i64, 0.0),
             ("pmem", "n1", "ns", "web-a-2", "", 150'i64, 299'i64, 0.0)],
-          @[("ns", "web-a-1", D), ("ns", "web-a-2", D)])
+          @[("ns", "web-a-1", depWeb), ("ns", "web-a-2", depWeb)])
     let h = heads(lines(proc (e: LineEmit) =
       workloadLines(dir, "ns", "Deployment", "web", q("pmem", fromS = sec(50), toS = sec(160)), e)))
     check h == @["lane ns Deployment web 0 -",
@@ -177,7 +177,7 @@ suite "lanes":
             ("pmem", "n2", "ns", "web-b-2", "", 90'i64, 199'i64, 0.0),
             ("pmem", "n1", "ns", "db-0", "", 0'i64, 199'i64, 0.0),
             ("pmem", "n1", "kube-system", "static-n1", "", 0'i64, 199'i64, 0.0)],
-          @[("ns", "web-a-1", D), ("ns", "web-b-2", D), ("ns", "db-0", S)])
+          @[("ns", "web-a-1", depWeb), ("ns", "web-b-2", depWeb), ("ns", "db-0", stsDb)])
     check heads(lines(proc (e: LineEmit) = nodeLines(dir, "n1", q("nmem"), e))) ==
           @["lane - Node n1 - -", "piece - n1 " & $sec(0) & " " & $sec(199)]
     # static-n1 has no owner record: a lane of its own, kind Pod

@@ -91,6 +91,13 @@ type
     file*: string
   MissingFile* = object of IOError
 
+
+proc bytesToString(b: openArray[byte]): string =
+  ## A string with the bytes of `b`. A `cast[string]` of a slice of a seq makes a string with no room for the
+  ## terminator that copying a string reads (found by AddressSanitizer: a read one byte past the buffer).
+  result = newString(b.len)
+  if b.len > 0: copyMem(addr result[0], unsafeAddr b[0], b.len)
+
 proc defaultLevels*(step = 10, rawSeconds = 7 * 86400,
                     coarseSeconds = 30 * 86400): seq[LevelSpec] =
   ## 10 s for a week and 30 s for a month, by default.
@@ -259,7 +266,7 @@ proc openTable*(path: string): TableFile =
   if size < HdrLen + FtrLen: raise corrupt(path, "short file")
   if not preadAll(result.fd, h, 0) or not preadAll(result.fd, f, size - FtrLen):
     raise newException(IOError, "cannot read " & path)
-  let magic = cast[string](h[0 ..< 8])
+  let magic = bytesToString(h.toOpenArray(0, 7))
   if magic in OldMagics: raise corrupt(path, "format 1 (not read any more)")
   if magic != WinMagic and magic != SegMagic: raise corrupt(path, "bad magic")
   if crc32c(f.toOpenArray(0, 47), crc32c(h)) != uint32(getU(f, 48, 4)):
@@ -349,7 +356,7 @@ proc readKeys*(t: TableFile): seq[string] =
     if p + 2 > buf.len: raise corrupt(t.path, "short key")
     let n = int(getU(buf, p, 2))
     if p + 2 + n > buf.len: raise corrupt(t.path, "short key")
-    result.add cast[string](buf[p + 2 ..< p + 2 + n])
+    result.add bytesToString(buf.toOpenArray(p + 2, p + 1 + n))
     p += 2 + n
   if result.len != t.count: raise corrupt(t.path, "key count")
 

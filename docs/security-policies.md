@@ -32,8 +32,13 @@ a rule that no tool enforces yet is marked.**
 ## Findings in dependencies and licences (SCA)
 
 The dependencies are listed in [security.md](security.md#dependencies). There
-is no automatic scanner for the Nim libraries (not run); Dependabot watches the
-GitHub Actions only (enforced by GitHub).
+is no scanner for the Nim libraries that blocks a change; instead
+`tools/deps_check.py` runs **every week** (workflow `deps`) and before each
+release: it asks the NVD for the CVEs of the pinned zstd and Nim versions (a CVE
+or a query that could not be made turns the run red), prints newer upstream
+releases, and reminds to read the BearSSL notices by hand (it is pinned by
+commit, so there is no version to ask for). Dependabot watches the GitHub
+Actions (enforced by GitHub).
 
 - **Threshold.** A known vulnerability of **High or Critical** severity (CVSS
   7.0 or more) in a dependency that the released program uses is fixed (by an
@@ -49,8 +54,8 @@ GitHub Actions only (enforced by GitHub).
 - **Before a release** the maintainer reads the security notices of Nim, BearSSL
   and zstd for the pinned versions and the security advisories of the
   repository, and either updates the pin or records the finding in the VEX
-  document. A release is not made with a High or Critical finding open. This is
-  **done by hand**: no tool blocks a release or a change (not run yet).
+  document. A release is not made with a High or Critical finding open. The
+  reading is **done by hand**; `deps_check` supplies the CVEs of zstd and Nim.
 - **A change to the pins** (a new commit of nim-bearssl, a new zstd, a new Nim)
   is a pull request that names the reason and runs the whole suite.
 

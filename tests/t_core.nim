@@ -76,6 +76,16 @@ suite "prom":
     check parseLine("pod_memory_working_set_bytes{namespace=\"a\\\"b\",pod=\"x\\\\y\"} 7", s)
     check s.namespace == "a\"b" and s.pod == "x\\y"
 
+  test "a line cut inside its labels or before its value is not a sample (found by t_fuzz)":
+    var s: Sample
+    check not parseLine("container_cpu_usage_seconds_total{container=\"c\",namespace=\"n", s)
+    check not parseLine("container_cpu_usage_seconds_total{container=", s)
+    check not parseLine("container_cpu_usage_seconds_total{", s)
+    check not parseLine("container_cpu_usage_seconds_total{container=\"c\"}", s)
+    check not parseLine("node_cpu_usage_seconds_total", s)
+    check not parseLine("node_cpu_usage_seconds_total ", s)
+    check not parseLine("node_cpu_usage_seconds_total 1 99999999999999999999999", s)
+
   test "comments and other series are skipped":
     var s: Sample
     check not parseLine("# HELP container_cpu_usage_seconds_total x", s)

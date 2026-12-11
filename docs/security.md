@@ -40,7 +40,14 @@ The claim: **only the intended clients can read the data, a request cannot make 
 4. *The data on disk.* Files are written once and renamed into place, with checksums that are checked when a file is read (`tests/t_core.nim`: CRC-32C and corrupt input; `tests/t_repair.nim`: a corrupt segment is moved aside and filled again from the peer, a segment that cannot be read is never replaced by a patch).
 5. *The pod.* The chart runs it as user 65532 on a read-only root, no capabilities, an image with one file ([helm.md](helm.md)).
 
-Where the case is weak (not hidden): the HTTP and text parsers have **no fuzz tests**; the program has **not been run under a memory sanitizer in CI** (a sanitizer run by hand is described by the owner in the Nim projects' notes, not for this project); and **no static analyser beyond the Nim compiler** is run. These are on the [roadmap](roadmap.md).
+What checks it, and where it is weak (not hidden):
+
+- **Warnings and style are errors.** `tools/ci.py` builds every program with `--styleCheck:error` and 29 compiler warnings as errors (the list is `STRICT_WARNINGS`); `tools/build_check.py` checks that every name in it is one the compiler knows.
+- **Fuzz tests** (`tests/t_fuzz.nim`, part of every run): the kubelet text parser, the label selector, the request path and the compressed block of a file get 20 000 random or changed inputs each, from a fixed seed, and may raise only the error they document. They found two faults on their first run (2026-12-11), both fixed with a regression test in `tests/t_core.nim`: a line cut inside its labels read out of range, and a timestamp too big for an integer raised an unhandled `ValueError`. They are not coverage-guided fuzzing (no libFuzzer or AFL), so they find what random changes find; the HTTP request reader is not fuzzed yet.
+- **Sanitizers** (`python3 -I tools/ci.py --asan`, CI job `asan`): every test program built with AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer, leaks as errors. The first run (2026-12-11) found a read one byte past a buffer (a `cast[string]` of a slice of a `seq[byte]`, in `store.nim`, twice) and a leak of the TLS state of every client (it was never freed; `tls.nim` now has a destructor and `rstls.c` a `rs_tls_free`). Both are fixed; the 10 programs pass. The sanitizers run the tests, not the long-running process in a cluster. The check of `vm.mmap_rnd_bits` (an ASan crash at start with a high value) could not be made on the machine of that run (the file is readable by root only), so a start that crashes would show as a failure.
+- **Coverage** (`python3 -I tools/coverage.py`, CI job `coverage`): 83.7% of the executable lines of `src/` (2 712 of 3 241) are run by the tests (2026-12-11; gcov on the C that Nim writes, mapped back to the `.nim` lines). The main program `src/ringstore.nim`, the scrape loop, is at 13%: it is exercised in a cluster, not by the tests; the other modules are at 70% to 100%. The job fails under 80%.
+- **Reproducible build** (`tools/repro_check.py`, CI job `repro`): the static binary built twice in different directories has the same SHA-256 (2026-12-11).
+- **No static analysis tool** for Nim is run: none is known that works on Nim code; the compiler's warnings are the check. A change to add one for the C file `rstls.c` is on the [roadmap](roadmap.md).
 
 ## Secure design principles
 
@@ -63,8 +70,8 @@ There is no scanner for the Nim libraries: this is checked by hand before each r
 
 ## Tests
 
-A change of major functionality adds tests for it to the automatic suite, and a pull request without them is asked to add them ([../CONTRIBUTING.md](../CONTRIBUTING.md)). The suite runs on every pull request and writes JUnit XML. Coverage is **not measured yet** (not run); the 80% of statement coverage that a silver badge asks for is on the roadmap.
+A change of major functionality adds tests for it to the automatic suite, and a pull request without them is asked to add them ([../CONTRIBUTING.md](../CONTRIBUTING.md)). The suite runs on every pull request and writes JUnit XML. Statement coverage is measured and must stay at 80% or more (above).
 
 ## What was run
 
-**2026-12-11:** nothing of the analysis above that is a claim of "not run" was run. The access tests (`t_server`, `t_metricsapi`) and the parsers' tests are part of every `tools/ci.py` run (9 of 9 programs passed on 2026-12-10). A real aggregator and a real client certificate were used once, on one cluster ([metrics-api.md](metrics-api.md)).
+**2026-12-11:** `python3 -I tools/ci.py` (10 of 10 programs, with the strict flags and `t_fuzz`), `python3 -I tools/ci.py --asan` (10 of 10 under AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer), `python3 -I tools/coverage.py` (83.7%), `python3 -I tools/repro_check.py` (identical) and `python3 -I tools/deps_check.py` (no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0) on one developer machine (Ubuntu 24.04, gcc 13.3). A real aggregator and a real client certificate were used once, on one cluster ([metrics-api.md](metrics-api.md)). **Not run:** the CI jobs `asan`, `coverage`, `repro` and `deps` on GitHub; coverage-guided fuzzing; a fuzz test of the HTTP request reader; the sanitizers on the process in a cluster.
