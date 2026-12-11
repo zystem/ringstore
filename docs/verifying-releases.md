@@ -1,9 +1,7 @@
 # Verifying a release
 
-Kind: how-to (for the user). **No release has been cut yet (2026-12-11), so
-none of the commands below has been run on a real release**; the procedure
-follows what [release.yml](../.github/workflows/release.yml) does, and the page
-will be corrected with the first release.
+Kind: how-to (for the user). Run on the release 0.1.0 on 2026-12-11 (see the end
+of the page for what passed and what did not).
 
 Every release (a tag `vX.Y.Z`) is built by the release workflow on a
 GitHub-hosted runner, never by hand ([releasing.md](releasing.md)). Verify
@@ -56,7 +54,8 @@ cosign verify \
 ```
 
 The build provenance (from which commit and run the file was built) of the
-binary, the chart and the image:
+binary, the chart file `ringstore-X.Y.Z.tgz` and the image (the chart in the
+registry has no attestation of its own, only the signature):
 
 ```bash
 gh attestation verify ringstore-linux-amd64 -R zystem/ringstore
@@ -64,7 +63,8 @@ gh attestation verify oci://ghcr.io/zystem/ringstore:X.Y.Z -R zystem/ringstore
 ```
 
 The SBOM and the VEX document carry the cosign signature only, no provenance
-attestation; `gh attestation verify` on them says "Not Found", as expected.
+attestation; `gh attestation verify` on them says "Not Found", as expected. A
+downloaded binary has no execute bit: `chmod +x ringstore-linux-amd64`.
 
 ## The tag
 
@@ -93,4 +93,25 @@ The release assets are verified as above, independently of the tag.
 
 ## What was run
 
-Nothing yet: there is no release. Not run: every command above.
+**2026-12-11 on the release 0.1.0**, from a fresh directory with files
+downloaded by `gh release download` (9 files), cosign from `~/go/bin`:
+
+- `sha256sum`-style comparison of `ringstore-linux-amd64` with its `.sha256`: equal.
+- `cosign verify-blob` with the identity and the issuer above: `Verified OK`
+  for the binary, the chart `.tgz`, the SBOM and the VEX document.
+- `cosign verify` for `ghcr.io/zystem/ringstore:0.1.0` and for
+  `ghcr.io/zystem/charts/ringstore:0.1.0`: passed.
+- `gh attestation verify` passed for the binary, the chart `.tgz` and
+  `oci://ghcr.io/zystem/ringstore:0.1.0`; for the chart reference
+  `oci://ghcr.io/zystem/charts/ringstore:0.1.0` and for the SBOM it answers
+  HTTP 404 ("Not Found"), as written above.
+- The binary runs and prints its usage; the image pulled (user 65532, 2.2 MB).
+- `helm show chart oci://ghcr.io/zystem/charts/ringstore --version 0.1.0` with
+  no login: pulled.
+- Install, upgrade and uninstall of the published chart with the published
+  image on one cluster: see [helm.md](helm.md).
+
+**Not run:** `git tag -v` on a machine that has only `allowed_signers` from this
+page (it was run here with the same file), `govulncheck`-style scans (there is
+no such tool for the binary), a second maintainer's signature, another
+platform than linux/amd64.
