@@ -44,9 +44,9 @@ type
     series: seq[Series]
 
 const PodMetrics = ["pcpu", "pmem"]
-const ContainerMetrics = ["ccpu", "cmem", "crate", "cstart", "cthr", "cthrs"]
+const ContainerMetrics = ["ccpu", "cmem", "crate", "cstart", "cthr", "cthrs", "crss", "ccache", "cfail", "crd", "cwr", "cpsic", "cpsim", "cpsimf", "cpsii"]
 const NodeMetrics* = ["ncpu", "nmem"]
-const Metrics* = ["ccpu", "cmem", "crate", "cstart", "cthr", "cthrs", "pcpu", "pmem", "ncpu", "nmem"]
+const Metrics* = ["ccpu", "cmem", "crate", "cstart", "cthr", "cthrs", "crss", "ccache", "cfail", "crd", "cwr", "cpsic", "cpsim", "cpsimf", "cpsii", "pcpu", "pmem", "ncpu", "nmem"]
 
 proc dash(s: string): string = (if s.len == 0: "-" else: s)
 

@@ -99,6 +99,34 @@ no period in the interval: it was idle or has **no CPU limit**, and the two cann
 pod's own cgroup (`container=""`) and the pause container (`POD`) are left out. A failed request to cadvisor counts in
 `cadvisor_errors` of the stats line and does not stop the resource series of that round. Added after 0.1.1.
 
+**`memkinds`, `psi` and `diskio`: more of what cadvisor knows about a container.** Each is its own value of
+`--signals` (chart: `config.signals`), off by default, and all of them, with `throttle`, share **one** request per
+node to `/metrics/cadvisor` (so switching on a second one costs series, not another request). The key is
+`<name><TAB>node<TAB>namespace<TAB>pod<TAB>container` as for `cthr`; the pod's own cgroup (`container=""`) and the
+pause container (`POD`) are left out; the bodies and `agg` are those of `ccpu`; a slot has no value when there is no
+rate (see `crate`). All of them are gauges, so read `max` for the worst observation of a window.
+
+| signal | series | what it is |
+|---|---|---|
+| `memkinds` | `crss` | `container_memory_rss`, bytes |
+| `memkinds` | `ccache` | `container_memory_cache`, bytes (page cache: part of the working set that the kernel may drop) |
+| `memkinds` | `cfail` | increase of `container_memory_failcnt` per second: how often the container hit its memory limit, which happens without an OOM kill |
+| `psi` | `cpsic` | seconds the container's tasks waited for CPU, per second (`container_pressure_cpu_waiting_seconds_total`) |
+| `psi` | `cpsim` | seconds waiting for memory, per second (`container_pressure_memory_waiting_seconds_total`) |
+| `psi` | `cpsimf` | seconds **all** tasks were stalled on memory, per second (`container_pressure_memory_stalled_seconds_total`) |
+| `psi` | `cpsii` | seconds waiting for IO, per second (`container_pressure_io_waiting_seconds_total`) |
+| `diskio` | `crd` | bytes read per second, `container_fs_reads_bytes_total` |
+| `diskio` | `cwr` | bytes written per second, `container_fs_writes_bytes_total` |
+
+`psi`: pressure stall information needs a kernel and a kubelet that expose it. When cadvisor does not send the lines
+there are **no series and no error**; whether a cluster sends them is seen in `/v1/series`. IO stalled is not kept
+(it adds little to IO waiting). `diskio`: cadvisor sends one counter per device; ringstore takes the rate of each
+device and **adds them**, and writes the sum only when every device of the container gave a rate in that round (a
+device seen for the first time would make a false dip). It is for containers only: the kubelet has no clean disk
+counter of a node, so there is no node disk series; use node-exporter for that. The cost of these series on a real
+cluster is **not measured yet**. A failed request to cadvisor counts in `cadvisor_errors`; the counter
+`throttle_rates` of the stats line counts the values written by all the cadvisor signals. Added after 0.1.1.
+
 **`agg=count`.** On level 1 and above a window returns the number of raw scrape slots under it that held a value (3 at
 most on level 1 at the default step; a level above sums the counts of its children). Coverage of a window is
 `count / (slots the window spans)`; a peak (`agg=max`) of a window with a low count is a thin one. It counts

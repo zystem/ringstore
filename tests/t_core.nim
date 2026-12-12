@@ -114,6 +114,28 @@ suite "prom":
     check not parseLine("container_cpu_cfs_periods_total" & lab, s)
     check not parseLine("container_cpu_cfs_throttled_periods_totalx" & lab, s, cadvisor = true)
 
+  test "cadvisor mode keeps the memory kinds, the disk counters with their device, and the pressure counters":
+    var s: Sample
+    let lab = "{container=\"c\",namespace=\"ns\",pod=\"p\"} 7 1796749272212"
+    let dlab = "{container=\"c\",device=\"/dev/sda\",namespace=\"ns\",pod=\"p\"} 7 1796749272212"
+    for (name, kind) in [("container_memory_rss", kMemRss), ("container_memory_cache", kMemCache),
+                         ("container_memory_failcnt", kMemFail),
+                         ("container_pressure_cpu_waiting_seconds_total", kPsiCpu),
+                         ("container_pressure_memory_waiting_seconds_total", kPsiMemWait),
+                         ("container_pressure_memory_stalled_seconds_total", kPsiMemStall),
+                         ("container_pressure_io_waiting_seconds_total", kPsiIo)]:
+      check parseLine(name & lab, s, cadvisor = true)
+      check s.kind == kind and s.container == "c" and s.value == 7.0
+      check not parseLine(name & lab, s)                 # not in resource mode
+    check parseLine("container_fs_reads_bytes_total" & dlab, s, cadvisor = true)
+    check s.kind == kFsRead and s.device == "/dev/sda" and s.container == "c"
+    check parseLine("container_fs_writes_bytes_total" & dlab, s, cadvisor = true)
+    check s.kind == kFsWrite
+    check parseLine("container_memory_rss" & lab, s, cadvisor = true)
+    check s.device == ""                                  # the device does not stay from the last line
+    check not parseLine("container_pressure_io_stalled_seconds_total" & lab, s, cadvisor = true)
+    check not parseLine("container_memory_rssx" & lab, s, cadvisor = true)
+
 suite "store":
   let dir = getTempDir() / "ringstore-t-core"
   # level 0: 10 s, span 720 slots; level 1: 30 s, span 960 slots (8 h)
