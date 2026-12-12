@@ -74,6 +74,10 @@ spec:
             {{- if .Values.config.signals }}
             - --signals={{ join "," .Values.config.signals }}
             {{- end }}
+            {{- if .Values.events.enabled }}
+            - --events
+            - --event-retention={{ .Values.events.retention | int64 }}
+            {{- end }}
             {{- if .Values.api.enabled }}
             - --api-port={{ .Values.api.port | int64 }}
             - --api-client-ca=/api-tls/ca.pem

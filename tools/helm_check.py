@@ -153,7 +153,7 @@ def read_group_on():
     objs = render(*BASE, *API, "--set", "api.read.enabled=true")
     assert "--api-read" in args_of(objs)
     role = one(objs, "ClusterRole", "rs-ringstore-ns1-reader")
-    assert role["rules"] == [{"apiGroups": ["ringstore.zystem.io"], "resources": ["series", "ranges", "workloads", "nodes"],
+    assert role["rules"] == [{"apiGroups": ["ringstore.zystem.io"], "resources": ["series", "ranges", "workloads", "nodes", "events"],
                               "verbs": ["list"]}], role["rules"]
     assert "APIService" not in kinds(objs)                  # not unless asked
     objs = render(*BASE, *API, "--set", "api.read.enabled=true", "--set", "api.read.apiService.create=true",
@@ -222,6 +222,20 @@ def signals():
     raise AssertionError("an unknown signal was accepted")
 
 
+def events():
+    objs = render(*BASE)
+    assert "--events" not in args_of(objs)
+    role = one(objs, "ClusterRole", "rs-ringstore-ns1")
+    pods = [r for r in role["rules"] if r["resources"] == ["pods"]][0]
+    assert pods["verbs"] == ["list"], pods                       # no watch unless events are on
+    objs = render(*BASE, "--set", "events.enabled=true", "--set", "events.retention=86400")
+    a = args_of(objs)
+    assert "--events" in a and "--event-retention=86400" in a, a
+    role = one(objs, "ClusterRole", "rs-ringstore-ns1")
+    pods = [r for r in role["rules"] if r["resources"] == ["pods"]][0]
+    assert pods["verbs"] == ["list", "watch"], pods
+
+
 def schema_refuses():
     for bad in (["--set", "typo=1"], ["--set", "replicaCount=0"], ["--set", "api.port=70000"],
                 ["--set", "image.pullPolicy=Sometimes"], ["--set", "config.nope=1"]):
@@ -246,7 +260,7 @@ def every_option_is_one_the_program_reads():
 
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
          api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
-         persistence, switches, names, config_values, signals, schema_refuses,
+         persistence, switches, names, config_values, signals, events, schema_refuses,
          every_option_is_one_the_program_reads]
 
 

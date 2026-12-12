@@ -15,6 +15,9 @@
 ##   GET /v1/workload?namespace=NS&kind=K&name=N&metric=M   } lanes, see lanes.nim
 ##   GET /v1/node?node=NODE&metric=M                         }
 ##       [&container=C][&from=UNIX&to=UNIX][&level=N][&agg=A][&grace=600]
+##   GET /v1/events[?kind=terminated|evicted][&reason=R][&namespace=NS][&from=UNIX][&to=UNIX]
+##                                              the log of terminations (events.nim, docs/read-api.md)
+##   GET /v1/events/days, /v1/events/day?day=YYYYMMDD    } the same log, for replica repair
 ##   GET /v1/repair/units?level=0                         } replica repair,
 ##   GET /v1/repair/presence?level=0&first=F&slots=N      } see repair.nim
 ##   GET /v1/repair/fetch?level=0&first=F&slots=N&keys=H,H,...
@@ -22,7 +25,7 @@
 ## The client must present a certificate from the CA given to the server.
 
 import std/[atomics, net, strutils, tables, times, uri]
-import tls, store, repair, lanes, ready, snapshot, metricsapi, selector, readapi
+import tls, store, repair, lanes, ready, snapshot, metricsapi, selector, readapi, events
 
 type ServerArgs* = object
   dir*: string
@@ -92,6 +95,34 @@ proc serveSeries(c: var TlsClient, dir: string, q: Table[string, string]): strin
   var w: ChunkWriter
   for key in seriesKeys(dir, level, fromS, toS):
     c.send(w, key.replace('\x1f', '\t') & "\n")
+  c.flushChunk(w)
+  c.write("0\r\n\r\n")
+
+proc dash(n: int64): string = (if n <= 0: "-" else: $n)
+
+proc serveEvents(c: var TlsClient, dir: string, q: Table[string, string]): string =
+  ## The termination records that overlap [from, to], one per line, fields by tab (docs/read-api.md). Returns
+  ## the reason when the request is refused, with nothing written.
+  var fromS, toS: int64
+  var kind = -1
+  try:
+    fromS = parseBiggestInt(q.getOrDefault("from", "0"))
+    toS = parseBiggestInt(q.getOrDefault("to", $high(int32)))
+  except ValueError:
+    return "from and to must be numbers"
+  let kindName = q.getOrDefault("kind", "")
+  if kindName.len > 0:
+    kind = KindNames.find(kindName)
+    if kind < 0: return "kind is terminated or evicted"
+  c.write(ChunkedHead)
+  var w: ChunkWriter
+  for r in queryEvents(dir, fromS, toS, kind, q.getOrDefault("reason", ""), q.getOrDefault("namespace", "")):
+    let fields = [KindNames[r.kind], (if r.reasonName.len > 0: r.reasonName else: "-"),
+      (if r.ns.len > 0: r.ns else: "-"), r.pod, (if r.container.len > 0: r.container else: "-"), $r.exitCode,
+      $r.firstAt, $r.lastAt, $r.count, $r.missed, $r.restartCount,
+      (if r.workingSet < 0: "-" else: $r.workingSet), r.memLimit.dash, r.memRequest.dash,
+      (if r.qos == 0: "-" else: QosNames[r.qos]), (if r.node.len > 0: r.node else: "-"), r.uid]
+    c.send(w, fields.join("\t") & "\n")
   c.flushChunk(w)
   c.write("0\r\n\r\n")
 
@@ -198,6 +229,24 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     else: fetchLines(a.dir, int(level), first, slots, keys, emit)
     c.flushChunk(w)
     c.write("0\r\n\r\n")
+  of "/v1/events":
+    let e = c.serveEvents(a.dir, q)
+    if e.len > 0: c.respond("400 Bad Request", e & "\n")
+  of "/v1/events/days", "/v1/events/day":
+    var day = -1'i64
+    if u.path == "/v1/events/day":
+      day = parseDay(q.getOrDefault("day", ""))
+      if day < 0:
+        c.respond("400 Bad Request", "day is YYYYMMDD\n")
+        return
+    c.write(ChunkedHead)
+    var w: ChunkWriter
+    let cp = addr c
+    let wp = addr w
+    let emit: EmitProc = proc (line: string) {.gcsafe.} = cp[].send(wp[], line & "\n")
+    if day < 0: eventDaysLines(a.dir, emit) else: eventDayLines(a.dir, day, emit)
+    c.flushChunk(w)
+    c.write("0\r\n\r\n")
   of "/v1/workload", "/v1/node":
     let e = c.serveLanes(a.dir, u.path == "/v1/workload", q)
     if e.len > 0: c.respond("400 Bad Request", e & "\n")
@@ -290,6 +339,7 @@ proc handleApi(c: var TlsClient, a: ApiArgs) =
     of rrRanges: err = c.serveRange(a.dir, q)
     of rrWorkloads: err = c.serveLanes(a.dir, true, q)
     of rrNodes: err = c.serveLanes(a.dir, false, q)
+    of rrEvents: err = c.serveEvents(a.dir, q)
     of rrNone:
       c.respondJson("404 Not Found", status(404, "NotFound", "the server could not find the requested resource"))
     if err.len > 0: c.respondJson("400 Bad Request", status(400, "BadRequest", err))

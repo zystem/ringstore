@@ -80,6 +80,7 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 | `config.step` | `10` | seconds per slot |
 | `config.windowSlots` | `6` | slots per window file (1 minute) |
 | `config.signals` | `[]` | optional signals, each costs series: `[crate]` keeps the CPU of containers in cores ([read-api.md](read-api.md)); `[start]` keeps the start time of every container, which marks a restart ([read-api.md](read-api.md)); `[throttle]` keeps how much a container is throttled by its CPU limit, from a second request per node to `/metrics/cadvisor` (not measured yet: see [read-api.md](read-api.md)); an unknown name is refused |
+| `events.enabled`, `events.retention` | `false`, `31536000` | the log of terminations of containers and evictions of pods ([read-api.md](read-api.md)): a watch on all pods, so the ClusterRole also gets `watch` on pods; `retention` in seconds (365 days). Off: no thread, no files, no right |
 | `config.rawRetention`, `config.retention` | `604800`, `2592000` | seconds the 10 s and the 30 s data are kept (7 and 30 days) |
 | `config.statsEvery`, `config.repairEvery` | `30`, `60` | seconds |
 | `config.maxClockSkew` | `60` | seconds; `0` = **no check of the clock** (dangerous: a wrong clock stores wrong data) |

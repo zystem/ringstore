@@ -27,6 +27,12 @@ config:
   readyGrace: 180
   signals: []               # optional signals, each costs series: [crate] = CPU of containers in cores, [start] = start time of containers, [throttle] = CFS throttling (a second request per node)
 
+# The log of terminations of containers and evictions of pods (docs/read-api.md, `events`): a watch on all
+# pods, so the ClusterRole also gets the verb "watch" on pods. Off: no thread, no files, no right.
+events:
+  enabled: false
+  retention: 31536000       # seconds a record is kept (365 days)
+
 # The identity of the replicas (read API and repair): a Secret in the release's
 # namespace with ca.pem, tls.crt and tls.key. The certificate has the name
 # "ringstore" and allows server and client use. Required.

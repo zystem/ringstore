@@ -3,8 +3,8 @@
 ## server name. Test keys and certificates are made with `openssl` in a
 ## temporary directory (testpki.nim). Results: build/t_server.xml (JUnit).
 
-import std/[atomics, os, streams, unittest, uri]
-import ringstore/[http, ready, server, store, tls]
+import std/[atomics, os, streams, strutils, unittest, uri]
+import ringstore/[events, http, ready, server, store, tls]
 import testpki
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_server.xml", fmWrite))
@@ -31,6 +31,9 @@ for i in 0 ..< 40:
   if (base + i + 1) mod 30 == 0: st.flush()
 st.flush()
 st.close()
+discard addRecords(dataDir, [EventRec(reason: reasonId("Error"), exitCode: 1, ns: "ns", pod: "p", uid: "u1", container: "c",
+                                      hour: 1_797_000_000'i64 div 3600, firstAt: 1_797_000_000'i64,
+                                      lastAt: 1_797_000_000'i64, count: 1, workingSet: -1)])
 
 var th: Thread[ServerArgs]
 createThread(th, serve, ServerArgs(dir: dataDir, caPem: pem("ca.pem"),
@@ -125,6 +128,23 @@ suite "server":
     readyState.store(int(nrReady))
     var c = client("ca.pem", "node.pem", "node.key")
     check c.fetch("/readyz") == (200, @["ready"])
+
+  test "the log of terminations, and its days for repair":
+    var c = client("ca.pem", "node.pem", "node.key")
+    let (s, rows) = c.fetch("/v1/events?reason=Error")
+    check s == 200 and rows.len == 1 and rows[0].startsWith("terminated\tError\tns\tp\tc\t1\t")
+    var c2 = client("ca.pem", "node.pem", "node.key")
+    let (s2, days) = c2.fetch("/v1/events/days")
+    check s2 == 200 and days.len == 1 and days[0].startsWith(dayName(1_797_000_000'i64 div 86400) & "\t")
+    var c3 = client("ca.pem", "node.pem", "node.key")
+    let (s3, day) = c3.fetch("/v1/events/day?day=" & dayName(1_797_000_000'i64 div 86400))
+    check s3 == 200 and day.len == 1
+    var back: EventRec
+    check fromLine(day[0], back) and back.exitCode == 1
+    var c4 = client("ca.pem", "node.pem", "node.key")
+    check c4.fetch("/v1/events/day?day=nope")[0] == 400
+    var c5 = client("ca.pem", "node.pem", "node.key")
+    check c5.fetch("/v1/events?kind=bogus")[0] == 400
 
   test "unknown path and missing key":
     var c = client("ca.pem", "node.pem", "node.key")

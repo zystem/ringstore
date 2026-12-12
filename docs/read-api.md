@@ -26,6 +26,7 @@ replica never sees the request.
 | `ranges` | `.../ranges?key=K` | `UNIX_SECONDS VALUE` lines | `key` (required, fields by tab), `from`, `to`, `level` (0 to 9), `agg` (`last`, `min`, `max`, `avg`, `count`) |
 | `workloads` | `.../workloads?namespace=&kind=&name=&metric=` | the lanes of a workload ([lanes.md](lanes.md)) | the four named (required); `container`, `from`, `to`, `level`, `agg`, `grace` |
 | `nodes` | `.../nodes?node=&metric=` | the lanes of the pods of a node, or the node's own series | `node` and `metric` (required); the same optional ones |
+| `events` | `.../events` | the terminations of containers and the evictions of pods, one record per line, fields by tab (below) | `kind` (`terminated`, `evicted`), `reason`, `namespace`, `from`, `to` (unix seconds) |
 
 **`crate`: the CPU of a container in cores.** Off by default; `--signals=crate` (chart: `config.signals={crate}`)
 adds one series per container with the key `crate<TAB>node<TAB>namespace<TAB>pod<TAB>container`. A value is the
@@ -38,6 +39,41 @@ went down (a restart or a new instance), a gap of more than `max(3 steps, 30 s)`
 has the resolution of what the kubelet reports, about 10 s: a burst shorter than that is not seen. For a p95 over 14
 days read level 0 of `crate` with `--raw-retention=1209600`; older time has `max` and `avg` only (no distribution is
 kept). The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
+
+**`events`: why a container was restarted or a pod evicted.** Off by default; `--events` (chart: `events.enabled=true`,
+`events.retention`, 365 days by default) starts a thread that **watches the pods** and writes a record when the
+kubelet writes a termination into the pod's status. It needs the verbs `list` and `watch` on pods (the chart adds
+`watch` only when events are on). Kubernetes keeps only the last termination of a container (`lastState`) and a
+count (`restartCount`), so a status that is not read before the next restart is lost: this is why the log watches
+and does not poll. When the count jumps by more than one, the ones that were overwritten are counted in `missed`
+of the record of the one that is left. **Two restarts that the kubelet writes in one status cannot be told apart**:
+that is the limit, and it is the kubelet's, not ours. A status is written some time after the kill (not
+measured here).
+
+A record **folds** the same pod (uid), container, reason and exit code within one calendar hour (UTC, by the time of
+the termination) into one line with a count, so a crash loop is at most 24 lines a day for each kind of
+termination. One line, fields by tab, oldest `lastAt` first; `-` is "none":
+
+| # | Field | Meaning |
+|---|---|---|
+| 1 | kind | `terminated` (a container ended and was restarted, or ended with a failure), `evicted` (a pod evicted from a node; the container is `-`) |
+| 2 | reason | `OOMKilled`, `Error`, `Completed`, `ContainerCannotRun`, `DeadlineExceeded`, `Evicted`, or the kubelet's own word for another one |
+| 3-5 | namespace, pod, container | |
+| 6 | exit code | `137` is a kill by signal 9; with `OOMKilled` it is the kernel's OOM kill |
+| 7, 8 | firstAt, lastAt | unix seconds of the first and of the last termination folded in |
+| 9 | count | terminations folded in |
+| 10 | missed | terminations that the status overwrote before it was read, counted at the one that is left |
+| 11 | restartCount | the pod's count when the last one was seen |
+| 12 | workingSet | bytes of the container's memory at the last scrape **before** the kill (the kubelet's own time of the sample; up to about 20 s older than the kill); `-` when the series is not known |
+| 13, 14 | memLimit, memRequest | bytes of the container's memory limit and request at that time; `-` for none |
+| 15 | qos | `Guaranteed`, `Burstable`, `BestEffort` |
+| 16, 17 | node, uid | |
+
+The log is kept apart from the series, in its own files ([format.md](format.md)), and is repaired between replicas by
+the day. A replica that starts later has the earlier days from its peers, and a day that two replicas saw differently
+ends with the larger count of each record. A status that is already in the pod when ringstore starts (its last
+termination) is recorded once; what happened before that and was overwritten is not known. Not run: the cost of the
+watch on a real API server, and the time between a kill and its record.
 
 **`cstart`: the start time of a container.** Off by default; `--signals=start` (chart: `config.signals={start}`) adds
 one series per container with the key `cstart<TAB>node<TAB>namespace<TAB>pod<TAB>container`, from the line

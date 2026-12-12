@@ -8,6 +8,7 @@
 ##   GET .../ranges?key=K&from=&to=&level=&agg=         the values of a series     (list on `ranges`)
 ##   GET .../workloads?namespace=&kind=&name=&metric=   the lanes of a workload    (list on `workloads`)
 ##   GET .../nodes?node=&metric=                        a node, or the lanes of its pods (list on `nodes`)
+##   GET .../events?kind=&reason=&namespace=&from=&to=  the terminations of containers (list on `events`)
 ##
 ## The bodies are the text of the replica API (one line per key or value), not JSON; errors are a Status.
 
@@ -17,7 +18,7 @@ const
   ReadBase* = "/apis/" & ReadGroup & "/" & ReadVersion
 
 type ReadRoute* = enum
-  rrNone, rrGroup, rrResources, rrSeries, rrRanges, rrWorkloads, rrNodes
+  rrNone, rrGroup, rrResources, rrSeries, rrRanges, rrWorkloads, rrNodes, rrEvents
 
 proc parseReadRoute*(path: string): ReadRoute =
   ## Which answer a path asks for; rrNone for a path that is not of this group.
@@ -28,6 +29,7 @@ proc parseReadRoute*(path: string): ReadRoute =
   of ReadBase & "/ranges": rrRanges
   of ReadBase & "/workloads": rrWorkloads
   of ReadBase & "/nodes": rrNodes
+  of ReadBase & "/events": rrEvents
   else: rrNone
 
 proc isReadPath*(path: string): bool =
@@ -45,4 +47,5 @@ const
     "{\"name\":\"series\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"Series\",\"verbs\":[\"list\"]}," &
     "{\"name\":\"ranges\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"Range\",\"verbs\":[\"list\"]}," &
     "{\"name\":\"workloads\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"Workload\",\"verbs\":[\"list\"]}," &
-    "{\"name\":\"nodes\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"NodeLanes\",\"verbs\":[\"list\"]}]}"
+    "{\"name\":\"nodes\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"NodeLanes\",\"verbs\":[\"list\"]}," &
+    "{\"name\":\"events\",\"singularName\":\"\",\"namespaced\":false,\"kind\":\"Termination\",\"verbs\":[\"list\"]}]}"
