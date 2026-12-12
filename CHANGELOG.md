@@ -4,6 +4,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Added** the signal `throttle` (`--signals=throttle`, chart `config.signals`, off by default): for every container `cthr`, the share of CFS periods in which it was throttled (0..1), and `cthrs`, seconds throttled per second, from `/metrics/cadvisor` (a second request per node each round). No slot for a first value, a restart, a long gap, or a container with no period (idle, or no CPU limit). A failed cadvisor request does not stop the resource series. The cost is not measured yet ([docs/read-api.md](docs/read-api.md)).
 - **Added** the signal `crate` (`--signals=crate`, chart `config.signals`, off by default): the CPU of every container in cores, from the increase of the counter over the increase of the kubelet's timestamp; no rate for a first value, a repeated observation, a restart or a long gap. Its peak per window (`agg=max`) is kept on the coarse levels ([docs/read-api.md](docs/read-api.md)). It adds one series per container; the cost is not measured yet.
 
 - **Added** the count of occupied slots in every coarse window: `ranges?...&agg=count` (level 1 and above; level 0 and a file written before the count answer nothing, so "unknown" differs from "zero"). **Fixed** the avg of the third level and above: it is weighted by the counts (a window with 1 of 3 slots no longer weighs as much as one with 3 of 3). A count is a number of occupied scrape slots, not of fresh kubelet observations. Files written before this change are read as before.

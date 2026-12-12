@@ -6,7 +6,7 @@
 ##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
-##                  [--stats-every=60] [--signals=crate]
+##                  [--stats-every=60] [--signals=crate,throttle]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
@@ -223,16 +223,21 @@ proc run(opts: Table[string, string]) =
   var cpuStart = cpuMs()
   # the optional signals (--signals=crate,...): none by default
   var crateOn = false
+  var throttleOn = false
   for sig in opts.getOrDefault("signals", "").split(','):
     case sig
     of "": discard
     of "crate": crateOn = true
-    else: quit "unknown signal in --signals: " & sig & " (known: crate)", 2
+    of "throttle": throttleOn = true
+    else: quit "unknown signal in --signals: " & sig & " (known: crate, throttle)", 2
   var rater = newRater(max(3 * step, 30))      # a rate over a longer gap would hide a burst
   var s: Sample
   var key = newStringOfCap(160)
   var rkey = newStringOfCap(160)
   var rates = 0
+  var throttleRates = 0
+  var cadvisorErrors = 0
+  var perRate, thrRate: Table[uint64, float64]   # of the node in hand: the two counters come on lines far apart
   var node = ""
   var roundSlot = 0'i64
   let maxSkew = parseFloat(opts.getOrDefault("max-clock-skew", "60"))
@@ -269,6 +274,45 @@ proc run(opts: Table[string, string]) =
       if s.kind == kPodCpu and not needPods and
           (not st.knowsOwner(s.namespace, s.pod) or (apiOn and not shared.knowsPod(s.namespace, s.pod))):
         needPods = true
+  let onCadLine = proc (line: openArray[char]) =
+    ## `/metrics/cadvisor`: only the three CFS counters of a real container (not the pod's
+    ## cgroup, container="", and not the pause container, "POD"). Two series come out:
+    ## `cthr`, the share of the periods that were throttled (0..1, no slot when the container
+    ## had no period: idle, or no CPU limit), and `cthrs`, seconds throttled per second.
+    if not storing or not parseLine(line, s, cadvisor = true): return
+    if s.container.len == 0 or s.container == "POD": return
+    key.setLen 0
+    key.add kindCodes[s.kind]
+    key.add '\x1f'
+    key.add node
+    key.add '\x1f'
+    key.add s.namespace
+    key.add '\x1f'
+    key.add s.pod
+    key.add '\x1f'
+    key.add s.container
+    let h = keyHash(key)
+    var perSec: float64
+    if not rater.rate(h, s.tsMs, s.value, roundSlot, perSec): return
+    if s.kind == kCfsSeconds:
+      rkey.setLen 0
+      rkey.add "cthrs"
+      for i in 4 ..< key.len: rkey.add key[i]
+      st.add(rkey, roundSlot, perSec)
+      inc throttleRates
+      return
+    # the two period counters meet under the container's own hash (the key without its kind)
+    rkey.setLen 0
+    for i in 4 ..< key.len: rkey.add key[i]
+    let ck = keyHash(rkey)
+    if s.kind == kCfsPeriods: perRate[ck] = perSec else: thrRate[ck] = perSec
+    if ck in perRate and ck in thrRate and perRate[ck] > 0:
+      let share = min(1.0, thrRate[ck] / perRate[ck])
+      rkey.setLen 0
+      rkey.add "cthr"
+      for i in 4 ..< key.len: rkey.add key[i]
+      st.add(rkey, roundSlot, share)
+      inc throttleRates
   while not stopRequested:
     let now = epochTime()
     if duration > 0 and now - started >= float(duration): break
@@ -317,10 +361,19 @@ proc run(opts: Table[string, string]) =
         let status = c.get("/api/v1/nodes/" & n & "/proxy/metrics/resource",
                            "text/plain", onLine)
         if status != 200: inc errors else: inc answered
+        if throttleOn:
+          perRate.clear()
+          thrRate.clear()
+          try:       # a node without cadvisor must not cost the round its resource series
+            if c.get("/api/v1/nodes/" & n & "/proxy/metrics/cadvisor", "text/plain", onCadLine) != 200:
+              inc cadvisorErrors
+          except CatchableError as e:
+            inc cadvisorErrors
+            stderr.writeLine "cadvisor: ", n, ": ", e.msg
       if answered * 2 > nodes.len: rd.lastRoundOk = epochTime()   # a good round
       roundMsMax = max(roundMsMax, int((getMonoTime() - t0).inMilliseconds))
       inc rounds
-      if crateOn and rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
+      if (crateOn or throttleOn) and rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
       if apiOn and rounds mod 30 == 0: shared.prune((roundSlot * step - 2 * apiMaxAge) * 1000)
     except CatchableError as e:
       inc errors
@@ -347,7 +400,8 @@ proc run(opts: Table[string, string]) =
         " ready=", int(rd.state(epochTime())) == 0,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
         " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes(),
-        " rates=", rates, " rater_series=", rater.len
+        " rates=", rates, " rater_series=", rater.len,
+        " throttle_rates=", throttleRates, " cadvisor_errors=", cadvisorErrors
       lastStats = epochTime()
       cpuStart = cpu
       roundMsMax = 0

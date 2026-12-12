@@ -93,6 +93,20 @@ suite "prom":
     check not parseLine("container_start_time_seconds{pod=\"p\"} 1", s)
     check not parseLine("", s)
 
+  test "cadvisor mode keeps only the three CFS counters, and resource mode does not see them":
+    var s: Sample
+    let lab = "{container=\"c\",namespace=\"ns\",pod=\"p\"} 7 1796749272212"
+    check parseLine("container_cpu_cfs_periods_total" & lab, s, cadvisor = true)
+    check s.kind == kCfsPeriods and s.container == "c" and s.value == 7.0 and s.tsMs == 1796749272212
+    check parseLine("container_cpu_cfs_throttled_periods_total" & lab, s, cadvisor = true)
+    check s.kind == kCfsThrottled
+    check parseLine("container_cpu_cfs_throttled_seconds_total" & lab, s, cadvisor = true)
+    check s.kind == kCfsSeconds
+    # the cadvisor's own usage counter (other labels) is not the resource one
+    check not parseLine("container_cpu_usage_seconds_total{container=\"c\",cpu=\"total\"} 1 5", s, cadvisor = true)
+    check not parseLine("container_cpu_cfs_periods_total" & lab, s)
+    check not parseLine("container_cpu_cfs_throttled_periods_totalx" & lab, s, cadvisor = true)
+
 suite "store":
   let dir = getTempDir() / "ringstore-t-core"
   # level 0: 10 s, span 720 slots; level 1: 30 s, span 960 slots (8 h)

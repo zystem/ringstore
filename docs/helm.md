@@ -79,7 +79,7 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 | `tls.existingSecret` | none, **required** | Secret with `ca.pem`, `tls.crt`, `tls.key` |
 | `config.step` | `10` | seconds per slot |
 | `config.windowSlots` | `6` | slots per window file (1 minute) |
-| `config.signals` | `[]` | optional signals, each costs series: `[crate]` keeps the CPU of containers in cores ([read-api.md](read-api.md)); an unknown name is refused |
+| `config.signals` | `[]` | optional signals, each costs series: `[crate]` keeps the CPU of containers in cores ([read-api.md](read-api.md)); `[throttle]` keeps how much a container is throttled by its CPU limit, from a second request per node to `/metrics/cadvisor` (not measured yet: see [read-api.md](read-api.md)); an unknown name is refused |
 | `config.rawRetention`, `config.retention` | `604800`, `2592000` | seconds the 10 s and the 30 s data are kept (7 and 30 days) |
 | `config.statsEvery`, `config.repairEvery` | `30`, `60` | seconds |
 | `config.maxClockSkew` | `60` | seconds; `0` = **no check of the clock** (dangerous: a wrong clock stores wrong data) |
