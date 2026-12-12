@@ -85,6 +85,19 @@ def main():
         print(f"\nGET /v1/series -> {status}, {len(keys)} series; the first 3 (fields by tab):")
         for k in keys[:3]:
             print("  ", repr(k))
+        if a.signals:
+            names = {}
+            for k in keys:
+                name = k.replace("\x1f", "\t").split("\t")[0]
+                names[name] = names.get(name, 0) + 1
+            print("\nseries by name:", ", ".join(f"{n}={c}" for n, c in sorted(names.items())))
+        if "diskio" in a.signals:
+            dkey = next(k for k in keys if k.startswith("crd\t"))
+            now = int(time.time())
+            status, body = get(d, "/v1/range?key=" + urllib.request.quote(dkey) + f"&from={now - 60}&to={now}")
+            print(f"\nGET /v1/range for {dkey!r} (two devices added up) -> {status}, last lines:")
+            for line in body.splitlines()[-2:]:
+                print("  ", line)
         key = next(k for k in keys if k.startswith("ccpu"))
         now = int(time.time())
         status, body = get(d, "/v1/range?key=" + urllib.request.quote(key) + f"&from={now - 60}&to={now}")

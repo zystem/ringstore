@@ -6,7 +6,7 @@
 ##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
-##                  [--stats-every=60] [--signals=crate,start,throttle]
+##                  [--stats-every=60] [--signals=crate,start,throttle,memkinds,diskio,psi]
 ##                  [--events [--event-retention=SECONDS (365 days)]]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
@@ -89,6 +89,10 @@ proc listNodes(c: var HttpClient): seq[string] =
   if status != 200: raise newException(HttpError, "list nodes: HTTP " & $status)
   for item in parseJson(body)["items"]:
     result.add item["metadata"]["name"].getStr
+
+type FsAcc = object
+  sum: float64          ## the rates of the devices of a container, added up
+  bad: bool             ## a device with no rate yet: the sum would be too low, so it is not written
 
 const PodPage = 10   ## pods per page: a page as a JsonNode is the peak
 
@@ -229,13 +233,20 @@ proc run(opts: Table[string, string]) =
   var crateOn = false
   var throttleOn = false
   var startOn = false
+  var memkindsOn = false
+  var diskioOn = false
+  var psiOn = false
   for sig in opts.getOrDefault("signals", "").split(','):
     case sig
     of "": discard
     of "crate": crateOn = true
     of "throttle": throttleOn = true
     of "start": startOn = true
-    else: quit "unknown signal in --signals: " & sig & " (known: crate, start, throttle)", 2
+    of "memkinds": memkindsOn = true
+    of "diskio": diskioOn = true
+    of "psi": psiOn = true
+    else: quit "unknown signal in --signals: " & sig & " (known: crate, start, throttle, memkinds, diskio, psi)", 2
+  let cadvisorOn = throttleOn or memkindsOn or diskioOn or psiOn   # one request per node serves them all
   let eventsOn = "events" in opts
   let eventRetention = parseInt(opts.getOrDefault("event-retention", $(365 * 86400)))
   if eventsOn:
@@ -251,9 +262,10 @@ proc run(opts: Table[string, string]) =
   var key = newStringOfCap(160)
   var rkey = newStringOfCap(160)
   var rates = 0
-  var throttleRates = 0
+  var throttleRates = 0       # also the rates and values of memkinds, diskio and psi
   var starts = 0
   var cadvisorErrors = 0
+  var fsAcc: Table[string, FsAcc]   # the disks of the node in hand: container series name -> sum of the device rates
   var perRate, thrRate: Table[uint64, float64]   # of the node in hand: the two counters come on lines far apart
   var node = ""
   var roundSlot = 0'i64
@@ -303,12 +315,20 @@ proc run(opts: Table[string, string]) =
           (not st.knowsOwner(s.namespace, s.pod) or (apiOn and not shared.knowsPod(s.namespace, s.pod))):
         needPods = true
   let onCadLine = proc (line: openArray[char]) =
-    ## `/metrics/cadvisor`: only the three CFS counters of a real container (not the pod's
-    ## cgroup, container="", and not the pause container, "POD"). Two series come out:
-    ## `cthr`, the share of the periods that were throttled (0..1, no slot when the container
-    ## had no period: idle, or no CPU limit), and `cthrs`, seconds throttled per second.
+    ## `/metrics/cadvisor`: only a real container (not the pod's cgroup, container="", and not the
+    ## pause container, "POD"), and only the kinds of the signals that are on. `throttle`: `cthr`, the
+    ## share of the periods that were throttled (0..1, no slot when the container had no period: idle, or
+    ## no CPU limit), and `cthrs`, seconds throttled per second. `memkinds`: `crss`, `ccache` (bytes) and
+    ## `cfail` (failcnt per second). `psi`: `cpsic`, `cpsim`, `cpsimf`, `cpsii` (seconds waiting or stalled
+    ## per second). `diskio`: `crd`, `cwr` (bytes per second), summed over the devices at the end of the node.
     if not storing or not parseLine(line, s, cadvisor = true): return
     if s.container.len == 0 or s.container == "POD": return
+    case s.kind
+    of kCfsPeriods, kCfsThrottled, kCfsSeconds: (if not throttleOn: return)
+    of kMemRss, kMemCache, kMemFail: (if not memkindsOn: return)
+    of kFsRead, kFsWrite: (if not diskioOn: return)
+    of kPsiCpu, kPsiMemWait, kPsiMemStall, kPsiIo: (if not psiOn: return)
+    else: return
     key.setLen 0
     key.add kindCodes[s.kind]
     key.add '\x1f'
@@ -319,28 +339,46 @@ proc run(opts: Table[string, string]) =
     key.add s.pod
     key.add '\x1f'
     key.add s.container
-    let h = keyHash(key)
-    var perSec: float64
-    if not rater.rate(h, s.tsMs, s.value, roundSlot, perSec): return
-    if s.kind == kCfsSeconds:
+    template store(name: string, v: float64) =
       rkey.setLen 0
-      rkey.add "cthrs"
-      for i in 4 ..< key.len: rkey.add key[i]
-      st.add(rkey, roundSlot, perSec)
+      rkey.add name
+      for i in 4 ..< key.len: rkey.add key[i]      # the key after the 4-letter kind
+      st.add(rkey, roundSlot, v)
       inc throttleRates
+    if s.kind in {kMemRss, kMemCache}:
+      store((if s.kind == kMemRss: "crss" else: "ccache"), s.value)
       return
-    # the two period counters meet under the container's own hash (the key without its kind)
-    rkey.setLen 0
-    for i in 4 ..< key.len: rkey.add key[i]
-    let ck = keyHash(rkey)
-    if s.kind == kCfsPeriods: perRate[ck] = perSec else: thrRate[ck] = perSec
-    if ck in perRate and ck in thrRate and perRate[ck] > 0:
-      let share = min(1.0, thrRate[ck] / perRate[ck])
+    if s.kind == kFsRead or s.kind == kFsWrite:
+      # one counter per device: each has its own rate, and the container's rate is their sum, written
+      # only when every device of the container gave a rate (a missing one would be a false dip)
+      let name = (if s.kind == kFsRead: "crd" else: "cwr")
+      var accKey = name
+      for i in 4 ..< key.len: accKey.add key[i]
+      key.add '\x1f'
+      key.add s.device
+      var perSec: float64
+      let got = rater.rate(keyHash(key), s.tsMs, s.value, roundSlot, perSec)
+      var acc = fsAcc.getOrDefault(accKey, FsAcc())
+      if got: acc.sum += perSec else: acc.bad = true
+      fsAcc[accKey] = acc
+      return
+    var perSec: float64
+    if not rater.rate(keyHash(key), s.tsMs, s.value, roundSlot, perSec): return
+    case s.kind
+    of kCfsSeconds: store("cthrs", perSec)
+    of kMemFail: store("cfail", perSec)
+    of kPsiCpu: store("cpsic", perSec)
+    of kPsiMemWait: store("cpsim", perSec)
+    of kPsiMemStall: store("cpsimf", perSec)
+    of kPsiIo: store("cpsii", perSec)
+    else:
+      # the two period counters meet under the container's own hash (the key without its kind)
       rkey.setLen 0
-      rkey.add "cthr"
       for i in 4 ..< key.len: rkey.add key[i]
-      st.add(rkey, roundSlot, share)
-      inc throttleRates
+      let ck = keyHash(rkey)
+      if s.kind == kCfsPeriods: perRate[ck] = perSec else: thrRate[ck] = perSec
+      if ck in perRate and ck in thrRate and perRate[ck] > 0:
+        store("cthr", min(1.0, thrRate[ck] / perRate[ck]))
   while not stopRequested:
     let now = epochTime()
     if duration > 0 and now - started >= float(duration): break
@@ -389,12 +427,18 @@ proc run(opts: Table[string, string]) =
         let status = c.get("/api/v1/nodes/" & n & "/proxy/metrics/resource",
                            "text/plain", onLine)
         if status != 200: inc errors else: inc answered
-        if throttleOn:
+        if cadvisorOn:
           perRate.clear()
+          fsAcc.clear()
           thrRate.clear()
           try:       # a node without cadvisor must not cost the round its resource series
             if c.get("/api/v1/nodes/" & n & "/proxy/metrics/cadvisor", "text/plain", onCadLine) != 200:
               inc cadvisorErrors
+            elif storing:
+              for name, acc in fsAcc:
+                if not acc.bad:
+                  st.add(name, roundSlot, acc.sum)
+                  inc throttleRates
           except CatchableError as e:
             inc cadvisorErrors
             stderr.writeLine "cadvisor: ", n, ": ", e.msg
@@ -404,7 +448,7 @@ proc run(opts: Table[string, string]) =
       if eventsOn and rounds mod 360 == 0:
         pruneEvents(opts["data"], int64(epochTime()), eventRetention)
         sweepMem(int64(epochTime()), 3600)
-      if (crateOn or throttleOn) and rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
+      if (crateOn or cadvisorOn) and rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
       if apiOn and rounds mod 30 == 0: shared.prune((roundSlot * step - 2 * apiMaxAge) * 1000)
     except CatchableError as e:
       inc errors

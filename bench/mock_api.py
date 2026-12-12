@@ -47,7 +47,7 @@ def cadvisor(node):
     (container=""), the pause container ("POD") and the other container_cpu_usage_seconds_total."""
     el = time.time() - t0
     ts = int(time.time() * 1000)
-    per, thr, sec = [], [], []
+    per, thr, sec, extra = [], [], [], []
     for i in range(pods):
         ns, p, n = pod(i)
         if n != node:
@@ -59,8 +59,21 @@ def cadvisor(node):
             per.append(f"container_cpu_cfs_periods_total{{{lab}}} {periods:.0f} {ts}")
             thr.append(f"container_cpu_cfs_throttled_periods_total{{{lab}}} {throttled:.0f} {ts}")
             sec.append(f"container_cpu_cfs_throttled_seconds_total{{{lab}}} {throttled * 0.01:.4f} {ts}")
+        for c in ("c", "", "POD"):
+            lab = f'container="{c}",namespace="{ns}",pod="{p}"'
+            extra.append(f"container_memory_rss{{{lab}}} {64 * 2**20 + i * 1000} {ts}")
+            extra.append(f"container_memory_cache{{{lab}}} {16 * 2**20 + i * 1000} {ts}")
+            extra.append(f"container_memory_failcnt{{{lab}}} {int(el) * (i % 3)} {ts}")
+            for dev in ("/dev/sda", "/dev/sdb"):       # a counter per device: the container's rate is the sum
+                dl = f'device="{dev}",{lab}'
+                extra.append(f"container_fs_reads_bytes_total{{{dl}}} {int(el * 1000) * (1 + i % 4)} {ts}")
+                extra.append(f"container_fs_writes_bytes_total{{{dl}}} {int(el * 500) * (1 + i % 4)} {ts}")
+            extra.append(f"container_pressure_cpu_waiting_seconds_total{{{lab}}} {el * 0.01:.4f} {ts}")
+            extra.append(f"container_pressure_memory_waiting_seconds_total{{{lab}}} {el * 0.02:.4f} {ts}")
+            extra.append(f"container_pressure_memory_stalled_seconds_total{{{lab}}} {el * 0.005:.4f} {ts}")
+            extra.append(f"container_pressure_io_waiting_seconds_total{{{lab}}} {el * 0.03:.4f} {ts}")
         per.append(f'container_cpu_usage_seconds_total{{container="c",cpu="total",namespace="{ns}",pod="{p}"}} 1 {ts}')
-    return ("\n".join(per + thr + sec) + "\n").encode()
+    return ("\n".join(per + thr + sec + extra) + "\n").encode()
 
 
 def iso(t):

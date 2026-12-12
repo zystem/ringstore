@@ -10,10 +10,13 @@ type
   Kind* = enum
     kNone, kContainerCpu, kContainerMem, kPodCpu, kPodMem, kNodeCpu, kNodeMem,
     kContainerStart,                         ## `/metrics/resource`, kept only with the signal `start`
-    kCfsPeriods, kCfsThrottled, kCfsSeconds   ## cadvisor only
+    kCfsPeriods, kCfsThrottled, kCfsSeconds,  ## cadvisor only
+    kMemRss, kMemCache, kMemFail,             ## cadvisor only: signal `memkinds`
+    kFsRead, kFsWrite,                        ## cadvisor only: signal `diskio`, one line per device
+    kPsiCpu, kPsiMemWait, kPsiMemStall, kPsiIo  ## cadvisor only: signal `psi`
   Sample* = object
     kind*: Kind
-    namespace*, pod*, container*: string
+    namespace*, pod*, container*, device*: string
     value*: float64
     tsMs*: int64     ## 0 when the line has no timestamp
 
@@ -22,10 +25,15 @@ const kindNames: array[Kind, string] = ["", "container_cpu_usage_seconds_total",
   "pod_memory_working_set_bytes", "node_cpu_usage_seconds_total",
   "node_memory_working_set_bytes", "container_start_time_seconds",
   "container_cpu_cfs_periods_total",
-  "container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_throttled_seconds_total"]
+  "container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_throttled_seconds_total",
+  "container_memory_rss", "container_memory_cache", "container_memory_failcnt",
+  "container_fs_reads_bytes_total", "container_fs_writes_bytes_total",
+  "container_pressure_cpu_waiting_seconds_total", "container_pressure_memory_waiting_seconds_total",
+  "container_pressure_memory_stalled_seconds_total", "container_pressure_io_waiting_seconds_total"]
 
 const kindCodes*: array[Kind, string] = ["", "ccpu", "cmem", "pcpu", "pmem", "ncpu", "nmem", "cstt",
-  "cfsp", "cfst", "cfss"]   # "cstt" and the last three are never stored as they are
+  "cfsp", "cfst", "cfss", "mrss", "mcac", "mfal", "fsrd", "fswr", "pscw", "psmw", "psms", "psiw"]
+  ## "cstt" and all the codes after it are never stored as they are
 
 proc eq(line: openArray[char], a, b: int, s: string): bool {.inline.} =
   if b - a != s.len: return false
@@ -39,7 +47,7 @@ proc parseLine*(line: openArray[char], s: var Sample, cadvisor = false): bool =
   var i = 0
   while i < line.len and line[i] notin {'{', ' '}: inc i
   s.kind = kNone
-  for k in (if cadvisor: kCfsPeriods else: kContainerCpu) .. (if cadvisor: kCfsSeconds else: kContainerStart):
+  for k in (if cadvisor: kCfsPeriods else: kContainerCpu) .. (if cadvisor: kPsiIo else: kContainerStart):
     if eq(line, 0, i, kindNames[k]):
       s.kind = k
       break
@@ -47,6 +55,7 @@ proc parseLine*(line: openArray[char], s: var Sample, cadvisor = false): bool =
   s.namespace.setLen 0
   s.pod.setLen 0
   s.container.setLen 0
+  s.device.setLen 0
   if i < line.len and line[i] == '{':
     inc i
     while i < line.len and line[i] != '}':
@@ -58,6 +67,7 @@ proc parseLine*(line: openArray[char], s: var Sample, cadvisor = false): bool =
       if eq(line, ks, ke, "namespace"): target = s.namespace.addr
       elif eq(line, ks, ke, "pod"): target = s.pod.addr
       elif eq(line, ks, ke, "container"): target = s.container.addr
+      elif eq(line, ks, ke, "device"): target = s.device.addr
       while i < line.len and line[i] != '"':
         var c = line[i]
         if c == '\\' and i + 1 < line.len:
