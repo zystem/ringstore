@@ -39,6 +39,19 @@ has the resolution of what the kubelet reports, about 10 s: a burst shorter than
 days read level 0 of `crate` with `--raw-retention=1209600`; older time has `max` and `avg` only (no distribution is
 kept). The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
 
+**`cthr` and `cthrs`: CPU throttling of a container.** Off by default; `--signals=throttle` (chart:
+`config.signals={throttle}`) makes a second request per node, to `/metrics/cadvisor` (a larger answer than
+`/metrics/resource`; its cost is not measured yet), and keeps two series per container, with the key
+`cthr<TAB>node<TAB>namespace<TAB>pod<TAB>container` and `cthrs<TAB>...`. `cthr` is the **share of the CFS periods in
+which the container was throttled**, from 0 to 1: the increase of `container_cpu_cfs_throttled_periods_total` over the
+increase of `container_cpu_cfs_periods_total` between two observations. `cthrs` is the **seconds spent throttled per
+second** (`container_cpu_cfs_throttled_seconds_total`). Both are gauges: on level 1 and above `agg=max` is the worst
+observation of the window, `avg` the mean, `count` the coverage; `workloads?metric=cthr` and `metric=cthrs` give lines
+like `ccpu`. A slot has no value when there is no rate (see `crate`), and `cthr` has none either when the container had
+no period in the interval: it was idle or has **no CPU limit**, and the two cannot be told apart from this series. The
+pod's own cgroup (`container=""`) and the pause container (`POD`) are left out. A failed request to cadvisor counts in
+`cadvisor_errors` of the stats line and does not stop the resource series of that round. Added after 0.1.1.
+
 **`agg=count`.** On level 1 and above a window returns the number of raw scrape slots under it that held a value (3 at
 most on level 1 at the default step; a level above sums the counts of its children). Coverage of a window is
 `count / (slots the window spans)`; a peak (`agg=max`) of a window with a low count is a thin one. It counts

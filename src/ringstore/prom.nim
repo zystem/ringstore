@@ -1,12 +1,15 @@
-## Parser for the lines of kubelet `/metrics/resource` (Prometheus text format).
-## Only the series ringstore keeps are returned; the rest is skipped without
-## allocating.
+## Parser for the lines of kubelet `/metrics/resource` and, with `cadvisor`,
+## of `/metrics/cadvisor` (Prometheus text format). Only the series ringstore
+## keeps are returned; the rest is skipped without allocating. The two
+## endpoints are never mixed: cadvisor also has a `container_cpu_usage_seconds_total`,
+## with other labels, that must not be taken for the one of `/metrics/resource`.
 
 import std/parseutils
 
 type
   Kind* = enum
-    kNone, kContainerCpu, kContainerMem, kPodCpu, kPodMem, kNodeCpu, kNodeMem
+    kNone, kContainerCpu, kContainerMem, kPodCpu, kPodMem, kNodeCpu, kNodeMem,
+    kCfsPeriods, kCfsThrottled, kCfsSeconds   ## cadvisor only
   Sample* = object
     kind*: Kind
     namespace*, pod*, container*: string
@@ -16,9 +19,11 @@ type
 const kindNames: array[Kind, string] = ["", "container_cpu_usage_seconds_total",
   "container_memory_working_set_bytes", "pod_cpu_usage_seconds_total",
   "pod_memory_working_set_bytes", "node_cpu_usage_seconds_total",
-  "node_memory_working_set_bytes"]
+  "node_memory_working_set_bytes", "container_cpu_cfs_periods_total",
+  "container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_throttled_seconds_total"]
 
-const kindCodes*: array[Kind, string] = ["", "ccpu", "cmem", "pcpu", "pmem", "ncpu", "nmem"]
+const kindCodes*: array[Kind, string] = ["", "ccpu", "cmem", "pcpu", "pmem", "ncpu", "nmem",
+  "cfsp", "cfst", "cfss"]   # the last three are never stored as they are
 
 proc eq(line: openArray[char], a, b: int, s: string): bool {.inline.} =
   if b - a != s.len: return false
@@ -26,13 +31,13 @@ proc eq(line: openArray[char], a, b: int, s: string): bool {.inline.} =
     if line[a + i] != s[i]: return false
   true
 
-proc parseLine*(line: openArray[char], s: var Sample): bool =
+proc parseLine*(line: openArray[char], s: var Sample, cadvisor = false): bool =
   ## true when `s` was filled with a kept series.
   if line.len == 0 or line[0] == '#': return false
   var i = 0
   while i < line.len and line[i] notin {'{', ' '}: inc i
   s.kind = kNone
-  for k in kContainerCpu .. kNodeMem:
+  for k in (if cadvisor: kCfsPeriods else: kContainerCpu) .. (if cadvisor: kCfsSeconds else: kNodeMem):
     if eq(line, 0, i, kindNames[k]):
       s.kind = k
       break

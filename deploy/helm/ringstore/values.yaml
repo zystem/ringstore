@@ -25,7 +25,7 @@ config:
   maxClockSkew: 60          # seconds; 0 = no check of the clock
   readyWindow: 600
   readyGrace: 180
-  signals: []               # optional signals, each costs series: [crate] = CPU of containers in cores
+  signals: []               # optional signals, each costs series: [crate] = CPU of containers in cores, [throttle] = CFS throttling (a second request per node)
 
 # The identity of the replicas (read API and repair): a Secret in the release's
 # namespace with ca.pem, tls.crt and tls.key. The certificate has the name

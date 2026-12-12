@@ -39,6 +39,27 @@ def metrics(node):
     return ("\n".join(out) + "\n").encode()
 
 
+def cadvisor(node):
+    """The CFS counters of cadvisor, with the lines that must be left out: the pod's own cgroup
+    (container=""), the pause container ("POD") and the other container_cpu_usage_seconds_total."""
+    el = time.time() - t0
+    ts = int(time.time() * 1000)
+    per, thr, sec = [], [], []
+    for i in range(pods):
+        ns, p, n = pod(i)
+        if n != node:
+            continue
+        for c in ("c", "", "POD"):
+            lab = f'container="{c}",namespace="{ns}",pod="{p}"'
+            periods = el * 10
+            throttled = periods * (i % 5) / 10      # 0, 10, 20, 30, 40 % of the periods
+            per.append(f"container_cpu_cfs_periods_total{{{lab}}} {periods:.0f} {ts}")
+            thr.append(f"container_cpu_cfs_throttled_periods_total{{{lab}}} {throttled:.0f} {ts}")
+            sec.append(f"container_cpu_cfs_throttled_seconds_total{{{lab}}} {throttled * 0.01:.4f} {ts}")
+        per.append(f'container_cpu_usage_seconds_total{{container="c",cpu="total",namespace="{ns}",pod="{p}"}} 1 {ts}')
+    return ("\n".join(per + thr + sec) + "\n").encode()
+
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -60,6 +81,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(json.dumps({"items": items, "metadata": {}}).encode(), "application/json")
         if u.path.startswith("/api/v1/nodes/") and u.path.endswith("/proxy/metrics/resource"):
             return self.reply(metrics(u.path.split("/")[4]), "text/plain")
+        if u.path.startswith("/api/v1/nodes/") and u.path.endswith("/proxy/metrics/cadvisor"):
+            return self.reply(cadvisor(u.path.split("/")[4]), "text/plain")
         if u.path == "/api/v1/pods":
             lim = int(q.get("limit", ["10"])[0])
             start = int(q["continue"][0]) if "continue" in q else 0

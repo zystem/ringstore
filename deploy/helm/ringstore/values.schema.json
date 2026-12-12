@@ -81,7 +81,7 @@
         "signals": {
           "type": "array",
           "items": {
-            "enum": ["crate"]
+            "enum": ["crate", "throttle"]
           },
           "uniqueItems": true
         }
