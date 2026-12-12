@@ -6,7 +6,7 @@
 ##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
-##                  [--stats-every=60]
+##                  [--stats-every=60] [--signals=crate]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
@@ -56,7 +56,7 @@
 ## are repaired, the newest first, while more than 3 s are left in the step.
 
 import std/[atomics, json, monotimes, nativesockets, net, os, sequtils, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[clock, http, owners, prom, ready, repair, server, snapshot, store, tls, codec]
+import ringstore/[clock, http, owners, prom, rate, ready, repair, server, snapshot, store, tls, codec]
 
 var stopRequested {.global.} = false
 
@@ -221,8 +221,18 @@ proc run(opts: Table[string, string]) =
   var flushMsMax = 0
   var lastStats = started
   var cpuStart = cpuMs()
+  # the optional signals (--signals=crate,...): none by default
+  var crateOn = false
+  for sig in opts.getOrDefault("signals", "").split(','):
+    case sig
+    of "": discard
+    of "crate": crateOn = true
+    else: quit "unknown signal in --signals: " & sig & " (known: crate)", 2
+  var rater = newRater(max(3 * step, 30))      # a rate over a longer gap would hide a burst
   var s: Sample
   var key = newStringOfCap(160)
+  var rkey = newStringOfCap(160)
+  var rates = 0
   var node = ""
   var roundSlot = 0'i64
   let maxSkew = parseFloat(opts.getOrDefault("max-clock-skew", "60"))
@@ -248,6 +258,14 @@ proc run(opts: Table[string, string]) =
         if apiOn:
           shared.record(key, (if s.tsMs > 0: s.tsMs else: roundSlot * step * 1000), s.value)
         inc samples
+        if crateOn and s.kind == kContainerCpu:
+          var cores: float64
+          if rater.rate(keyHash(key), s.tsMs, s.value, roundSlot, cores):
+            rkey.setLen 0
+            rkey.add "crate"
+            for i in 4 ..< key.len: rkey.add key[i]      # the key after the 4-letter kind
+            st.add(rkey, roundSlot, cores)
+            inc rates
       if s.kind == kPodCpu and not needPods and
           (not st.knowsOwner(s.namespace, s.pod) or (apiOn and not shared.knowsPod(s.namespace, s.pod))):
         needPods = true
@@ -302,6 +320,7 @@ proc run(opts: Table[string, string]) =
       if answered * 2 > nodes.len: rd.lastRoundOk = epochTime()   # a good round
       roundMsMax = max(roundMsMax, int((getMonoTime() - t0).inMilliseconds))
       inc rounds
+      if crateOn and rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
       if apiOn and rounds mod 30 == 0: shared.prune((roundSlot * step - 2 * apiMaxAge) * 1000)
     except CatchableError as e:
       inc errors
@@ -327,7 +346,8 @@ proc run(opts: Table[string, string]) =
         " clock_err_ms=", int(clockErr * 1000), " clock_off_rounds=", clockOffRounds,
         " ready=", int(rd.state(epochTime())) == 0,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
-        " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes()
+        " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes(),
+        " rates=", rates, " rater_series=", rater.len
       lastStats = epochTime()
       cpuStart = cpu
       roundMsMax = 0

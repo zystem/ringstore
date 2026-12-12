@@ -71,6 +71,9 @@ spec:
             - --max-clock-skew={{ .Values.config.maxClockSkew | int64 }}
             - --ready-window={{ .Values.config.readyWindow | int64 }}
             - --ready-grace={{ .Values.config.readyGrace | int64 }}
+            {{- if .Values.config.signals }}
+            - --signals={{ join "," .Values.config.signals }}
+            {{- end }}
             {{- if .Values.api.enabled }}
             - --api-port={{ .Values.api.port | int64 }}
             - --api-client-ca=/api-tls/ca.pem
