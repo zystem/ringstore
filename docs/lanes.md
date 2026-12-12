@@ -86,7 +86,7 @@ Fields that are empty are written `-`.
 
 ```
 GET /v1/workload?namespace=NS&kind=KIND&name=NAME&metric=M[&container=C]
-                [&from=UNIX&to=UNIX][&level=N][&agg=last|min|max|avg][&grace=600]
+                [&from=UNIX&to=UNIX][&level=N][&agg=last|min|max|avg|count][&grace=600]
 GET /v1/node?node=NODE&metric=M[&container=C][&from=..&to=..][&level=..][&agg=..][&grace=..]
 ```
 

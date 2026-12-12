@@ -23,9 +23,18 @@ replica never sees the request.
 | Resource | `GET` | Answers | Parameters |
 |---|---|---|---|
 | `series` | `/apis/ringstore.zystem.io/v1alpha1/series` | the keys of the series, one per line, fields by tab (`ccpu\tnode\tnamespace\tpod\tcontainer`) | `level` (0 by default), `from`, `to` (unix seconds; no bound by default) |
-| `ranges` | `.../ranges?key=K` | `UNIX_SECONDS VALUE` lines | `key` (required, fields by tab), `from`, `to`, `level` (0 to 9), `agg` (`last`, `min`, `max`, `avg`) |
+| `ranges` | `.../ranges?key=K` | `UNIX_SECONDS VALUE` lines | `key` (required, fields by tab), `from`, `to`, `level` (0 to 9), `agg` (`last`, `min`, `max`, `avg`, `count`) |
 | `workloads` | `.../workloads?namespace=&kind=&name=&metric=` | the lanes of a workload ([lanes.md](lanes.md)) | the four named (required); `container`, `from`, `to`, `level`, `agg`, `grace` |
 | `nodes` | `.../nodes?node=&metric=` | the lanes of the pods of a node, or the node's own series | `node` and `metric` (required); the same optional ones |
+
+**`agg=count`.** On level 1 and above a window returns the number of raw scrape slots under it that held a value (3 at
+most on level 1 at the default step; a level above sums the counts of its children). Coverage of a window is
+`count / (slots the window spans)`; a peak (`agg=max`) of a window with a low count is a thin one. It counts
+**occupied slots, not fresh observations**: a slot is the scrape round, and a kubelet value that did not change its
+timestamp still fills one. Level 0 answers nothing for `agg=count` (a returned sample there is one occupied slot). A
+window from a file written before the count (0.1.1 and earlier, and the windows above it, which are built from it)
+answers nothing too, so "unknown" is not "zero". The `avg` of level 2 and above is weighted by the counts. Added after
+0.1.1.
 
 **`series` and the level.** With no parameter it lists the series of level 0, the raw files, as before. A series
 whose raw files are gone (a pod that ended long ago) is listed only on a coarser level: ask `series?level=1`, then
