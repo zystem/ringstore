@@ -51,6 +51,7 @@ def main():
     ap.add_argument("--binary", default=str(ROOT / "build" / "ringstore"))
     ap.add_argument("--seconds", type=int, default=40)
     ap.add_argument("--signals", default="", help="passed to ringstore as --signals (none by default)")
+    ap.add_argument("--events", action="store_true", help="run with --events and print the log of terminations")
     a = ap.parse_args()
     if a.seconds < 40:
         sys.exit("--seconds must be at least 40: the first window of the store is flushed after about 30 s")
@@ -74,7 +75,8 @@ def main():
                                f"--token-file={d / 'token'}", f"--data={d / 'data'}", "--step=5",
                                f"--duration={a.seconds}", f"--listen={READ_PORT}", "--bind=127.0.0.1",
                                f"--tls-ca={d / 'replicaca.pem'}", f"--tls-cert={d / 'replica.pem'}",
-                               f"--tls-key={d / 'replica.key'}", "--stats-every=15"] + ([f"--signals={a.signals}"] if a.signals else []), stderr=subprocess.PIPE, text=True)
+                               f"--tls-key={d / 'replica.key'}", "--stats-every=15"] + ([f"--signals={a.signals}"] if a.signals else [])
+                               + (["--events"] if a.events else []), stderr=subprocess.PIPE, text=True)
         procs.append(rs)
         time.sleep(a.seconds - 8)
         print("\nGET /readyz ->", *get(d, "/readyz"))
@@ -89,6 +91,11 @@ def main():
         print(f"\nGET /v1/range for the key {key!r} -> {status}, last lines (unix seconds, value):")
         for line in body.splitlines()[-3:]:
             print("  ", line)
+        if a.events:
+            status, body = get(d, "/v1/events")
+            print(f"\nGET /v1/events -> {status}, {len(body.splitlines())} records (fields by tab):")
+            for line in body.splitlines():
+                print("  ", repr(line))
         rs.wait(timeout=30)
         print("\nthe replica's own lines (stderr):")
         for line in rs.stderr.read().splitlines():

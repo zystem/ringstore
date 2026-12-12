@@ -63,6 +63,34 @@ def cadvisor(node):
     return ("\n".join(per + thr + sec) + "\n").encode()
 
 
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def restarts(i):
+    """(time of the change, restart count, reason, exit code, finished at) of pod i, or None: one pod in seven
+    is OOM killed 30 s after the stand-in started; one in eleven is restarted twice within a second at 20 s
+    (the status then shows a count of 2 and only the last termination)."""
+    if i % 7 == 3:
+        return t0 + 30, 1, "OOMKilled", 137, t0 + 30
+    if i % 11 == 5:
+        return t0 + 20.5, 2, "Error", 1, t0 + 20.5
+    return None
+
+
+def full_pod(i, now):
+    ns, p, node = pod(i)
+    r = restarts(i)
+    cs = {"name": "c", "restartCount": 0, "state": {"running": {"startedAt": iso(t0)}}}
+    if r and now >= r[0]:
+        cs["restartCount"] = r[1]
+        cs["lastState"] = {"terminated": {"reason": r[2], "exitCode": r[3], "finishedAt": iso(r[4])}}
+    return {"metadata": {"name": p, "namespace": ns, "uid": f"uid-{i:04d}", "resourceVersion": str(int(now * 1000))},
+            "spec": {"nodeName": node, "containers": [{"name": "c", "resources": {
+                "limits": {"memory": "256Mi"}, "requests": {"memory": "128Mi"}}}]},
+            "status": {"phase": "Running", "qosClass": "Burstable", "containerStatuses": [cs]}}
+
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -86,6 +114,28 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.reply(metrics(u.path.split("/")[4]), "text/plain")
         if u.path.startswith("/api/v1/nodes/") and u.path.endswith("/proxy/metrics/cadvisor"):
             return self.reply(cadvisor(u.path.split("/")[4]), "text/plain")
+        if u.path == "/api/v1/pods" and "watch" in q:
+            # a watch that ends after a second: the pods whose status changed since the version asked for
+            since = int(q.get("resourceVersion", ["0"])[0]) / 1000
+            time.sleep(1)
+            now = time.time()
+            out = []
+            for i in range(pods):
+                r = restarts(i)
+                if r and since < r[0] <= now:
+                    out.append(json.dumps({"type": "MODIFIED", "object": full_pod(i, now)}))
+            out.append(json.dumps({"type": "BOOKMARK", "object": {"metadata": {"resourceVersion": str(int(now * 1000))}}}))
+            return self.reply(("\n".join(out) + "\n").encode(), "application/json")
+        if u.path == "/api/v1/pods" and "PartialObjectMetadataList" not in self.headers.get("Accept", ""):
+            lim = int(q.get("limit", ["10"])[0])
+            start = int(q["continue"][0]) if "continue" in q else 0
+            now = time.time()
+            items = [full_pod(i, now) for i in range(start, min(start + lim, pods))]
+            nxt = start + lim
+            meta = {"resourceVersion": str(int(now * 1000))}
+            if nxt < pods:
+                meta["continue"] = str(nxt)
+            return self.reply(json.dumps({"items": items, "metadata": meta}).encode(), "application/json")
         if u.path == "/api/v1/pods":
             lim = int(q.get("limit", ["10"])[0])
             start = int(q["continue"][0]) if "continue" in q else 0

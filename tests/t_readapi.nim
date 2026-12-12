@@ -5,7 +5,7 @@
 ## build/t_readapi.xml (JUnit).
 
 import std/[atomics, json, os, streams, strutils, unittest, uri]
-import ringstore/[http, readapi, server, store, tls]
+import ringstore/[events, http, readapi, server, store, tls]
 import testpki
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_readapi.xml", fmWrite))
@@ -20,6 +20,7 @@ suite "routes":
     check parseReadRoute("/apis/ringstore.zystem.io/v1alpha1/ranges") == rrRanges
     check parseReadRoute("/apis/ringstore.zystem.io/v1alpha1/workloads") == rrWorkloads
     check parseReadRoute("/apis/ringstore.zystem.io/v1alpha1/nodes") == rrNodes
+    check parseReadRoute("/apis/ringstore.zystem.io/v1alpha1/events") == rrEvents
     check parseReadRoute("/apis/ringstore.zystem.io/v1alpha1/nodes/n1") == rrNone
     check parseReadRoute("/apis/metrics.k8s.io/v1beta1/nodes") == rrNone
     check parseReadRoute("/v1/series") == rrNone
@@ -41,7 +42,7 @@ suite "routes":
       names.add x["name"].getStr
       check x["verbs"].len == 1 and x["verbs"][0].getStr == "list"
       check not x["namespaced"].getBool
-    check names == @["series", "ranges", "workloads", "nodes"]
+    check names == @["series", "ranges", "workloads", "nodes", "events"]
 
 # ---------------------------------------------------------------- the listener
 
@@ -68,6 +69,14 @@ for i in 0 ..< 40:
   if (base + i + 1) mod 30 == 0: st.flush()
 st.flush()
 st.close()
+
+const killedAt = 1_797_000_000'i64
+discard addRecords(dataDir, [
+  EventRec(reason: reasonId("OOMKilled"), exitCode: 137, ns: "ns", pod: "p", uid: "u1", container: "c", node: "n1",
+           hour: killedAt div 3600, firstAt: killedAt, lastAt: killedAt + 60, count: 2, missed: 1, restartCount: 3,
+           workingSet: 1000, memLimit: 2000, memRequest: 1500, qos: qosId("Burstable")),
+  EventRec(kind: 1, reason: reasonId("Evicted"), ns: "other", pod: "q", uid: "u2", node: "n2",
+           hour: killedAt div 3600, firstAt: killedAt + 5, lastAt: killedAt + 5, count: 1, workingSet: -1)])
 
 var th: Thread[ApiArgs]
 createThread(th, serveApi, ApiArgs(caPem: pem("frontca.pem"), certPem: pem("apisrv.pem"),
@@ -124,6 +133,26 @@ suite "listener":
     check s4 == 200
     check ls4.splitLines == @["lane ns Pod p p c", "piece p n1 " & $((base + 39) * step) & " " &
                               $((base + 39) * step), $((base + 39) * step) & " 39.5"]
+
+  test "the log of terminations, with its filters":
+    var c = client("front-proxy-client")
+    let (s, b) = c.fetch(root & "events")
+    check s == 200
+    let rows = b.splitLines
+    check rows.len == 2
+    check rows[1] == "terminated\tOOMKilled\tns\tp\tc\t137\t" & $killedAt & "\t" & $(killedAt + 60) &
+      "\t2\t1\t3\t1000\t2000\t1500\tBurstable\tn1\tu1"
+    check rows[0] == "evicted\tEvicted\tother\tq\t-\t0\t" & $(killedAt + 5) & "\t" & $(killedAt + 5) &
+      "\t1\t0\t0\t-\t-\t-\t-\tn2\tu2"
+    var c2 = client("front-proxy-client")
+    check c2.fetch(root & "events?kind=evicted")[1].splitLines.len == 1
+    var c3 = client("front-proxy-client")
+    check c3.fetch(root & "events?reason=OOMKilled&namespace=ns")[1].startsWith("terminated\tOOMKilled")   # oldest first: the eviction came first
+    var c4 = client("front-proxy-client")
+    check c4.fetch(root & "events?from=" & $(killedAt + 100)) == (200, "")
+    var c5 = client("front-proxy-client")
+    let (s5, b5) = c5.fetch(root & "events?kind=bogus")
+    check s5 == 400 and parseJson(b5)["message"].getStr == "kind is terminated or evicted"
 
   test "a wrong request is a Status 400 with the reason":
     for (path, reason) in [("ranges", "key is required"),
