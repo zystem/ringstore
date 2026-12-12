@@ -6,7 +6,7 @@
 ##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
-##                  [--stats-every=60] [--signals=crate,throttle]
+##                  [--stats-every=60] [--signals=crate,start,throttle]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
@@ -224,18 +224,21 @@ proc run(opts: Table[string, string]) =
   # the optional signals (--signals=crate,...): none by default
   var crateOn = false
   var throttleOn = false
+  var startOn = false
   for sig in opts.getOrDefault("signals", "").split(','):
     case sig
     of "": discard
     of "crate": crateOn = true
     of "throttle": throttleOn = true
-    else: quit "unknown signal in --signals: " & sig & " (known: crate, throttle)", 2
+    of "start": startOn = true
+    else: quit "unknown signal in --signals: " & sig & " (known: crate, start, throttle)", 2
   var rater = newRater(max(3 * step, 30))      # a rate over a longer gap would hide a burst
   var s: Sample
   var key = newStringOfCap(160)
   var rkey = newStringOfCap(160)
   var rates = 0
   var throttleRates = 0
+  var starts = 0
   var cadvisorErrors = 0
   var perRate, thrRate: Table[uint64, float64]   # of the node in hand: the two counters come on lines far apart
   var node = ""
@@ -258,7 +261,15 @@ proc run(opts: Table[string, string]) =
       key.add s.container
       # the slot of the scrape round, not the kubelet timestamp: cgroup stats
       # can be older than one step, and a slot holds the latest value known
-      if storing:
+      if storing and s.kind == kContainerStart:
+        # the start time of the instance: the same for every replica, a new value is a restart
+        if startOn:
+          rkey.setLen 0
+          rkey.add "cstart"
+          for i in 4 ..< key.len: rkey.add key[i]
+          st.add(rkey, roundSlot, s.value)
+          inc starts
+      elif storing:
         st.add(key, roundSlot, s.value)
         if apiOn:
           shared.record(key, (if s.tsMs > 0: s.tsMs else: roundSlot * step * 1000), s.value)
@@ -401,7 +412,7 @@ proc run(opts: Table[string, string]) =
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
         " tls_state_bytes=", fixedBytes(), " zstd_ctx_bytes=", zstdContextBytes(),
         " rates=", rates, " rater_series=", rater.len,
-        " throttle_rates=", throttleRates, " cadvisor_errors=", cadvisorErrors
+        " start_samples=", starts, " throttle_rates=", throttleRates, " cadvisor_errors=", cadvisorErrors
       lastStats = epochTime()
       cpuStart = cpu
       roundMsMax = 0

@@ -4,6 +4,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Added** the signal `start` (`--signals=start`, chart `config.signals`, off by default): `cstart`, the start time of every container in unix seconds, from the line `container_start_time_seconds` of the answer already read (no new request). A new value is a restart; on a coarse level `min` below `max` marks a restart in the window. The number of restarts is not kept ([docs/read-api.md](docs/read-api.md)). The cost is not measured yet.
 - **Added** the signal `throttle` (`--signals=throttle`, chart `config.signals`, off by default): for every container `cthr`, the share of CFS periods in which it was throttled (0..1), and `cthrs`, seconds throttled per second, from `/metrics/cadvisor` (a second request per node each round). No slot for a first value, a restart, a long gap, or a container with no period (idle, or no CPU limit). A failed cadvisor request does not stop the resource series. The cost is not measured yet ([docs/read-api.md](docs/read-api.md)).
 - **Added** the signal `crate` (`--signals=crate`, chart `config.signals`, off by default): the CPU of every container in cores, from the increase of the counter over the increase of the kubelet's timestamp; no rate for a first value, a repeated observation, a restart or a long gap. Its peak per window (`agg=max`) is kept on the coarse levels ([docs/read-api.md](docs/read-api.md)). It adds one series per container; the cost is not measured yet.
 

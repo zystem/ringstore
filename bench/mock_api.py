@@ -34,6 +34,9 @@ def metrics(node):
         mem = base_mem[i] + int(el * (i % 5) * 100)
         out.append(f'container_cpu_usage_seconds_total{{container="c",{lab}}} {cpu:.4f} {ts}')
         out.append(f'container_memory_working_set_bytes{{container="c",{lab}}} {mem} {ts}')
+        # one pod in seven is restarted 30 s after the stand-in started: a new start time
+        start = t0 + (30 if i % 7 == 3 and el > 30 else 0)
+        out.append(f'container_start_time_seconds{{container="c",{lab}}} {start:.3f} {ts}')
         out.append(f'pod_cpu_usage_seconds_total{{{lab}}} {cpu:.4f} {ts}')
         out.append(f'pod_memory_working_set_bytes{{{lab}}} {mem} {ts}')
     return ("\n".join(out) + "\n").encode()

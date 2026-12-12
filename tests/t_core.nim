@@ -90,8 +90,15 @@ suite "prom":
     var s: Sample
     check not parseLine("# HELP container_cpu_usage_seconds_total x", s)
     check not parseLine("scrape_error 0", s)
-    check not parseLine("container_start_time_seconds{pod=\"p\"} 1", s)
+    check not parseLine("machine_cpu_cores 4", s)
     check not parseLine("", s)
+
+  test "the start time of a container is a kept line in resource mode and not in cadvisor mode":
+    var s: Sample
+    let line = "container_start_time_seconds{container=\"c\",namespace=\"ns\",pod=\"p\"} 1.796749e+09 1796749272212"
+    check parseLine(line, s)
+    check s.kind == kContainerStart and s.container == "c" and s.value == 1.796749e+09
+    check not parseLine(line, s, cadvisor = true)
 
   test "cadvisor mode keeps only the three CFS counters, and resource mode does not see them":
     var s: Sample
