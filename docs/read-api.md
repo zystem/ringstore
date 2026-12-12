@@ -39,6 +39,17 @@ has the resolution of what the kubelet reports, about 10 s: a burst shorter than
 days read level 0 of `crate` with `--raw-retention=1209600`; older time has `max` and `avg` only (no distribution is
 kept). The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
 
+**`cstart`: the start time of a container.** Off by default; `--signals=start` (chart: `config.signals={start}`) adds
+one series per container with the key `cstart<TAB>node<TAB>namespace<TAB>pod<TAB>container`, from the line
+`container_start_time_seconds` of the answer ringstore already reads (no new request). The value is the **start time of
+the running instance in unix seconds**; it is the same for as long as the instance lives, and a new value means the
+container was restarted. On level 1 and above read `last`, `min` and `max`: `min` below `max` means a restart inside the
+window (with more than one restart only the first and the last start time are seen). `avg` of a time stamp means
+nothing. `workloads?metric=cstart` gives lines like `ccpu`. It does not give the **number** of restarts (`restartCount`
+is in the pod status, which ringstore does not read yet). It does not change `crate` or `cthr`: those still find a
+restart only by a counter that went down, so a new instance whose counter has already passed the old one by the next
+scrape is not seen. Added after 0.1.1.
+
 **`cthr` and `cthrs`: CPU throttling of a container.** Off by default; `--signals=throttle` (chart:
 `config.signals={throttle}`) makes a second request per node, to `/metrics/cadvisor` (a larger answer than
 `/metrics/resource`; its cost is not measured yet), and keeps two series per container, with the key

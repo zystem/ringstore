@@ -9,6 +9,7 @@ import std/parseutils
 type
   Kind* = enum
     kNone, kContainerCpu, kContainerMem, kPodCpu, kPodMem, kNodeCpu, kNodeMem,
+    kContainerStart,                         ## `/metrics/resource`, kept only with the signal `start`
     kCfsPeriods, kCfsThrottled, kCfsSeconds   ## cadvisor only
   Sample* = object
     kind*: Kind
@@ -19,11 +20,12 @@ type
 const kindNames: array[Kind, string] = ["", "container_cpu_usage_seconds_total",
   "container_memory_working_set_bytes", "pod_cpu_usage_seconds_total",
   "pod_memory_working_set_bytes", "node_cpu_usage_seconds_total",
-  "node_memory_working_set_bytes", "container_cpu_cfs_periods_total",
+  "node_memory_working_set_bytes", "container_start_time_seconds",
+  "container_cpu_cfs_periods_total",
   "container_cpu_cfs_throttled_periods_total", "container_cpu_cfs_throttled_seconds_total"]
 
-const kindCodes*: array[Kind, string] = ["", "ccpu", "cmem", "pcpu", "pmem", "ncpu", "nmem",
-  "cfsp", "cfst", "cfss"]   # the last three are never stored as they are
+const kindCodes*: array[Kind, string] = ["", "ccpu", "cmem", "pcpu", "pmem", "ncpu", "nmem", "cstt",
+  "cfsp", "cfst", "cfss"]   # "cstt" and the last three are never stored as they are
 
 proc eq(line: openArray[char], a, b: int, s: string): bool {.inline.} =
   if b - a != s.len: return false
@@ -37,7 +39,7 @@ proc parseLine*(line: openArray[char], s: var Sample, cadvisor = false): bool =
   var i = 0
   while i < line.len and line[i] notin {'{', ' '}: inc i
   s.kind = kNone
-  for k in (if cadvisor: kCfsPeriods else: kContainerCpu) .. (if cadvisor: kCfsSeconds else: kNodeMem):
+  for k in (if cadvisor: kCfsPeriods else: kContainerCpu) .. (if cadvisor: kCfsSeconds else: kContainerStart):
     if eq(line, 0, i, kindNames[k]):
       s.kind = k
       break

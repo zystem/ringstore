@@ -214,7 +214,7 @@ def config_values():
 def signals():
     assert not [a for a in args_of(render(*BASE)) if a.startswith("--signals")]       # off by default
     assert "--signals=crate" in args_of(render(*BASE, "--set", "config.signals={crate}"))
-    assert "--signals=crate,throttle" in args_of(render(*BASE, "--set", "config.signals={crate,throttle}"))
+    assert "--signals=crate,start,throttle" in args_of(render(*BASE, "--set", "config.signals={crate,start,throttle}"))
     try:
         render(*BASE, "--set", "config.signals={nope}")
     except RuntimeError:
