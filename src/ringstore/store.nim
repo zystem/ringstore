@@ -1,7 +1,8 @@
 ## Slot store, time-partitioned, with levels.
 ##
 ## Level 0 holds the scraped values at the base step (10 s by default); each
-## further level holds four aggregates per slot (last, min, max, avg) at a
+## further level holds five aggregates per slot (last, min, max, avg and the count of the raw slots that held a
+## value; a file from before the count has four) at a
 ## coarser step (30 s by default). Every level cuts time into spans (720 × 10 s
 ## = 2 h and 960 × 30 s = 8 h by default; a span of a level holds whole spans
 ## of the level below). While a span is open it is written as window files;
@@ -61,7 +62,8 @@ const
   HdrLen = 32
   FtrLen = 56
   IdxLen = 24
-  AggNames* = ["last", "min", "max", "avg"]
+  AggNames* = ["last", "min", "max", "avg", "count"]
+  CountAgg* = 4                         ## index of "count" in AggNames
   ScrubBudget* = 4 shl 20       ## bytes checked by `scrub` per flush
 
 type
@@ -794,17 +796,23 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
       seg.addEntry(h, key, zstdCompress(packEntry(outBlocks)))
       seg.digest += seriesDigest(h, presenceBits(has[0]))
       if next:
-        # last, min, max, avg over `ratio` slots; from raw values (one block)
-        # or from the same aggregate of the level below (four blocks)
+        # last, min, max, avg (and count) over `ratio` slots; from raw values (one block) or from the same
+        # aggregate of the level below (four blocks, or five with the count of occupied slots). The count of
+        # a window is the number of raw slots that held a value; the avg of a window is the mean of those
+        # slots, so a coarser avg weights its children by their counts. A child with no count (a file from
+        # before the count) makes the count of the window unknown (absent) and its avg a plain mean.
+        let outN = if nb == 1 or nb >= 5: 5 else: 4
         var aggBlocks: seq[seq[byte]]
         var anyOut = false
-        for a in 0 .. 3:
-          let b = if nb == 1: 0 else: a
+        for a in 0 ..< outN:
+          let b = if nb == 1: 0 elif a == CountAgg: 3 else: a   # the count goes by the slots of the avg
           var pres = newSeq[bool](outSlots)
           var outV: seq[float64]
           for o in 0 ..< outSlots:
-            var cnt = 0
+            var cnt = 0                    # children with a value in this aggregate
             var last, mn, mx, sum: float64
+            var wsum, wcnt: float64        # weighted avg: sum of avg * count, sum of counts
+            var known = true               # every child has its count
             for k in 0 ..< ratio:
               let i = o * ratio + k
               if has[b][i]:
@@ -818,13 +826,26 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
                 last = v
                 sum += v
                 inc cnt
+                if nb == 1:
+                  wsum += v
+                  wcnt += 1
+                elif nb >= 5 and has[4][i]:
+                  wsum += v * vals[4][i]
+                  wcnt += vals[4][i]
+                else:
+                  known = false
             if cnt > 0:
+              case a
+              of 0: outV.add last
+              of 1: outV.add mn
+              of 2: outV.add mx
+              of 3: outV.add(if known and wcnt > 0: wsum / wcnt else: sum / float64(cnt))
+              else:
+                # the count: the raw slots under this window, or the sum of the counts of the children
+                if nb == 1: outV.add float64(cnt)
+                elif known: outV.add wcnt
+                else: continue
               pres[o] = true
-              outV.add(case a
-                of 0: last
-                of 1: mn
-                of 2: mx
-                else: sum / float64(cnt))
           if outV.len > 0: anyOut = true
           aggBlocks.add encodeBlock(pres, outV)
         if anyOut: nxt.addEntry(h, key, packEntry(aggBlocks))
@@ -1006,8 +1027,9 @@ proc history*(dir, key: string, level = 0, agg = 0,
       decodeEntry(t, payload, blocks)
     except IOError, ValueError:
       continue
+    if blocks.len == 1 and agg == CountAgg: continue    # level 0 has no count: an empty answer
     let b = if blocks.len == 1: 0 else: agg
-    if b >= blocks.len: continue
+    if b >= blocks.len: continue                        # no count block in an old file: an empty answer
     var k = 0
     for j, pr in blocks[b].present:
       if pr:

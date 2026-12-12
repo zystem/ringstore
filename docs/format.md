@@ -31,7 +31,7 @@ Little endian. Offsets are from the start of the file.
 | Part | Size | Fields |
 |---|---|---|
 | header | 32 B | magic `RSWIN002` (window) or `RSSEG002` (segment); i64 first slot; u32 step (seconds); u32 slots; u64 presence digest |
-| entries | | one per series, in index order: u8 block count, then per block u32 length and a codec block. Level 0: one block. Higher levels: four (last, min, max, avg). Compressed with zstd in a segment. |
+| entries | | one per series, in index order: u8 block count, then per block u32 length and a codec block. Level 0: one block. Higher levels: five (last, min, max, avg, count), or four in a file written before the count (0.1.1 and earlier), where the count is unknown. Compressed with zstd in a segment. |
 | index | count × 24 B | u64 key hash; u32 entry offset; u32 entry length; u32 CRC-32C of the entry; u32 key offset in the key section. Sorted by key hash, no hash twice. |
 | keys | | per index entry, in index order: u16 length, key |
 | owners | | owner table: records sorted by pod, each u16 length and `namespace \x1f pod \x1f kind \x1f name` |

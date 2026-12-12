@@ -10,7 +10,7 @@
 ##   GET /readyz                                200 when ready, else 503 and why (ready.nim)
 ##   GET /v1/series                             one key per line, fields by tab:
 ##                                              the series kept on level 0
-##   GET /v1/range?key=K&from=UNIX&to=UNIX[&level=N][&agg=last|min|max|avg]
+##   GET /v1/range?key=K&from=UNIX&to=UNIX[&level=N][&agg=last|min|max|avg|count]
 ##                                              "<unix seconds> <value>" lines
 ##   GET /v1/workload?namespace=NS&kind=K&name=N&metric=M   } lanes, see lanes.nim
 ##   GET /v1/node?node=NODE&metric=M                         }
