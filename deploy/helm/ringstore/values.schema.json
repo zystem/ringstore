@@ -77,6 +77,13 @@
         "readyGrace": {
           "type": "integer",
           "minimum": 0
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "enum": ["crate"]
+          },
+          "uniqueItems": true
         }
       },
       "additionalProperties": false

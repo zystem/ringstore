@@ -27,6 +27,18 @@ replica never sees the request.
 | `workloads` | `.../workloads?namespace=&kind=&name=&metric=` | the lanes of a workload ([lanes.md](lanes.md)) | the four named (required); `container`, `from`, `to`, `level`, `agg`, `grace` |
 | `nodes` | `.../nodes?node=&metric=` | the lanes of the pods of a node, or the node's own series | `node` and `metric` (required); the same optional ones |
 
+**`crate`: the CPU of a container in cores.** Off by default; `--signals=crate` (chart: `config.signals={crate}`)
+adds one series per container with the key `crate<TAB>node<TAB>namespace<TAB>pod<TAB>container`. A value is the
+increase of the container's CPU counter over the increase of the kubelet's own timestamp, between two observations of
+the same container: `0.25` is a quarter of a core. It is a gauge, so on level 1 and above `agg=max` is the **peak in
+cores** of the window, `avg` the mean and `count` the coverage (`agg=count`); `workloads?metric=crate` and
+`nodes?...&metric=crate` give the lines of containers like `ccpu`. A slot has no value (a gap, not a zero) when it has
+no rate: the first value of a series, an observation that cAdvisor repeated (same kubelet timestamp), a counter that
+went down (a restart or a new instance), a gap of more than `max(3 steps, 30 s)` between two observations. The peak
+has the resolution of what the kubelet reports, about 10 s: a burst shorter than that is not seen. For a p95 over 14
+days read level 0 of `crate` with `--raw-retention=1209600`; older time has `max` and `avg` only (no distribution is
+kept). The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
+
 **`agg=count`.** On level 1 and above a window returns the number of raw scrape slots under it that held a value (3 at
 most on level 1 at the default step; a level above sums the counts of its children). Coverage of a window is
 `count / (slots the window spans)`; a peak (`agg=max`) of a window with a low count is a thin one. It counts

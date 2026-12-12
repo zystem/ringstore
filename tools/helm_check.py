@@ -211,6 +211,16 @@ def config_values():
     assert one(objs, "StatefulSet")["spec"]["replicas"] == 2
 
 
+def signals():
+    assert not [a for a in args_of(render(*BASE)) if a.startswith("--signals")]       # off by default
+    assert "--signals=crate" in args_of(render(*BASE, "--set", "config.signals={crate}"))
+    try:
+        render(*BASE, "--set", "config.signals={nope}")
+    except RuntimeError:
+        return
+    raise AssertionError("an unknown signal was accepted")
+
+
 def schema_refuses():
     for bad in (["--set", "typo=1"], ["--set", "replicaCount=0"], ["--set", "api.port=70000"],
                 ["--set", "image.pullPolicy=Sometimes"], ["--set", "config.nope=1"]):
@@ -235,7 +245,7 @@ def every_option_is_one_the_program_reads():
 
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
          api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
-         persistence, switches, names, config_values, schema_refuses,
+         persistence, switches, names, config_values, signals, schema_refuses,
          every_option_is_one_the_program_reads]
 
 
