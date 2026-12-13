@@ -12,6 +12,7 @@ that works), **how-to** (one task), **reference** (complete, dry), **explanation
 | [static.md](static.md) | how-to | the static musl binary and the image |
 | [metrics-api.md](metrics-api.md) | reference, with steps | the `metrics.k8s.io` API, its settings, registering it |
 | [bind.md](bind.md) | reference | where the read API listens |
+| [agent-mode.md](agent-mode.md) | explanation, with a reference | the planned agent mode: a Prometheus exposition for what Prometheus cannot collect (a design, not built) |
 | [read-api.md](read-api.md) | how-to and reference | read the data with a kubeconfig and RBAC (an aggregated API) |
 | [readiness.md](readiness.md) | reference, with one how-to | `/readyz` and the probe |
 | [format.md](format.md) | reference | the data files |
