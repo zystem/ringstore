@@ -87,7 +87,7 @@ def defaults():
     assert pod_default["containers"][0]["image"] == "ghcr.io/zystem/ringstore:0.1.1"   # the published one
     a = args_of(objs)
     assert "--peer-dns=rs-ringstore.ns1.svc.cluster.local:8443" in a, a
-    assert "--step=10" in a and "--raw-retention=604800" in a and "--retention=2592000" in a
+    assert "--step=10" in a and "--raw-retention=1209600" in a and "--retention=2592000" in a
     assert not any(x.startswith("--api-") for x in a), a
     assert "volumeClaimTemplates" not in sts["spec"]
     data = [v for v in pod["volumes"] if v["name"] == "data"]

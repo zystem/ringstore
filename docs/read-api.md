@@ -37,8 +37,8 @@ cores** of the window, `avg` the mean and `count` the coverage (`agg=count`); `w
 no rate: the first value of a series, an observation that cAdvisor repeated (same kubelet timestamp), a counter that
 went down (a restart or a new instance), a gap of more than `max(3 steps, 30 s)` between two observations. The peak
 has the resolution of what the kubelet reports, about 10 s: a burst shorter than that is not seen. For a p95 over 14
-days read level 0 of `crate` with `--raw-retention=1209600`; older time has `max` and `avg` only (no distribution is
-kept). The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
+days read level 0 of `crate`; the default `--raw-retention` is 14 days (1209600 s; it was 7 days before the release that has `crate`), so it needs no setting, but a replica that was set to less must be set back; older time has `max` and `avg` only (no distribution is
+kept). **For a recommendation of CPU switch on `crate` and `start` together** (`--set 'config.signals={crate,start}'`): `crate` is the CPU in cores, but it finds a restart only by a counter that went down, so `cstart` (a new start time) is what marks a new instance of the container; the coarse extrema of `ccpu` are cumulative seconds and cannot be used instead. The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
 
 **`events`: why a container was restarted or a pod evicted.** Off by default; `--events` (chart: `events.enabled=true`,
 `events.retention`, 365 days by default) starts a thread that **watches the pods** and writes a record when the
