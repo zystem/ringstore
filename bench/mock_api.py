@@ -3,6 +3,7 @@
 series = 6*2 + PODS*4 (5000 with PODS=1247). Usage: mock_api.py PORT PKI_DIR PODS"""
 import http.server
 import json
+import os
 import random
 import ssl
 import sys
@@ -73,7 +74,10 @@ def cadvisor(node):
             extra.append(f"container_pressure_memory_stalled_seconds_total{{{lab}}} {el * 0.005:.4f} {ts}")
             extra.append(f"container_pressure_io_waiting_seconds_total{{{lab}}} {el * 0.03:.4f} {ts}")
         per.append(f'container_cpu_usage_seconds_total{{container="c",cpu="total",namespace="{ns}",pod="{p}"}} 1 {ts}')
-    return ("\n".join(per + thr + sec + extra) + "\n").encode()
+    # the lines a real cadvisor sends and ringstore throws away (MOCK_DECOYS per container): the size of the answer
+    decoys = [f'container_decoy_{k}{{container="c",namespace="{pod(i)[0]}",pod="{pod(i)[1]}"}} 1 {ts}'
+              for i in range(pods) if pod(i)[2] == node for k in range(int(os.environ.get("MOCK_DECOYS", "0")))]
+    return ("\n".join(per + thr + sec + extra + decoys) + "\n").encode()
 
 
 def iso(t):
