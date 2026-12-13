@@ -35,9 +35,22 @@ events:
 
 # The identity of the replicas (read API and repair): a Secret in the release's
 # namespace with ca.pem, tls.crt and tls.key. The certificate has the name
-# "ringstore" and allows server and client use. Required.
+# "ringstore" and allows server and client use. One of existingSecret and
+# certManager.enabled is required.
 tls:
   existingSecret: ""
+  caKey: ca.pem             # the key of the CA in the Secret; cert-manager calls it ca.crt
+  # Let cert-manager make the Secret (<release>-ringstore-tls, with ca.crt, tls.crt and tls.key; the chart
+  # maps ca.crt to the file ca.pem). Needs an Issuer or ClusterIssuer that signs with a CA (kind CA,
+  # Vault, ...). A renewed certificate is read when a replica starts: see docs/helm.md.
+  certManager:
+    enabled: false
+    issuerRef:
+      name: ""              # required when enabled
+      kind: Issuer          # or ClusterIssuer
+      group: cert-manager.io
+    duration: 8760h         # 1 year
+    renewBefore: 720h       # 30 days
 
 # The metrics.k8s.io API (docs/metrics-api.md). Off: no port, no memory.
 api:
@@ -63,7 +76,7 @@ api:
 # disk from the others (short, but a restart of all of them loses the data).
 persistence:
   enabled: false
-  size: 1Gi
+  size: 1536Mi              # 1.5 GiB
   storageClass: ""          # "" = the cluster's default
   accessModes: [ReadWriteOnce]
   emptyDirSizeLimit: 512Mi  # used when persistence is off
@@ -84,6 +97,7 @@ podDisruptionBudget:
   maxUnavailable: 1
 
 podAnnotations: {}
+statefulSetAnnotations: {}  # for example reloader.stakater.com/auto: "true", to restart after a renewed certificate
 podLabels: {}
 priorityClassName: ""
 nodeSelector: {}

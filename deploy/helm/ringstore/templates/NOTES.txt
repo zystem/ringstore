@@ -4,7 +4,7 @@ Each replica is ready when it has caught up with the others and scrapes:
 
   kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
 
-Its identity is the Secret {{ .Values.tls.existingSecret }} (ca.pem, tls.crt, tls.key).
+Its identity is the Secret {{ if .Values.tls.certManager.enabled }}{{ include "ringstore.fullname" . }}-tls (made by cert-manager from the Certificate of the same name; ca.crt, tls.crt, tls.key){{ else }}{{ .Values.tls.existingSecret }} (ca.pem, tls.crt, tls.key){{ end }}.
 {{- if .Values.api.enabled }}
 
 The metrics.k8s.io API listens on port {{ .Values.api.port }} (Service {{ include "ringstore.fullname" . }}-api).

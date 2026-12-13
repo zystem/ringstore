@@ -1,4 +1,15 @@
-{{- $tls := required "tls.existingSecret is required (ca.pem, tls.crt, tls.key: see docs/helm.md)" .Values.tls.existingSecret }}
+{{- $cm := .Values.tls.certManager }}
+{{- if and $cm.enabled .Values.tls.existingSecret }}
+{{- fail "tls.existingSecret and tls.certManager.enabled are exclusive: choose one" }}
+{{- end }}
+{{- $tls := .Values.tls.existingSecret }}
+{{- $caKey := .Values.tls.caKey }}
+{{- if $cm.enabled }}
+{{- $tls = printf "%s-tls" (include "ringstore.fullname" .) }}
+{{- $caKey = "ca.crt" }}
+{{- else }}
+{{- $tls = required "tls.existingSecret is required (ca.pem, tls.crt, tls.key: see docs/helm.md), or set tls.certManager.enabled" .Values.tls.existingSecret }}
+{{- end }}
 {{- $apiTls := "" }}
 {{- if and .Values.api.read.enabled (not .Values.api.enabled) }}
 {{- fail "api.read.enabled needs api.enabled (the read group is served on the API port)" }}
@@ -13,6 +24,10 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "ringstore.labels" . | nindent 4 }}
+  {{- with .Values.statefulSetAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   serviceName: {{ include "ringstore.fullname" . }}
   replicas: {{ .Values.replicaCount | int64 }}
@@ -124,6 +139,10 @@ spec:
         - name: tls
           secret:
             secretName: {{ $tls }}
+            items:
+              - {key: {{ $caKey }}, path: ca.pem}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
         {{- if .Values.api.enabled }}
         - name: api-tls
           secret:

@@ -184,7 +184,43 @@ def persistence():
     assert claim["spec"]["storageClassName"] == "fast" and claim["spec"]["accessModes"] == ["ReadWriteOnce"]
     assert not [v for v in sts["spec"]["template"]["spec"]["volumes"] if v["name"] == "data"]
     objs = render(*BASE, "--set", "persistence.enabled=true")
+    assert one(objs, "StatefulSet")["spec"]["volumeClaimTemplates"][0]["spec"]["resources"]["requests"]["storage"] == "1536Mi"
     assert "storageClassName" not in one(objs, "StatefulSet")["spec"]["volumeClaimTemplates"][0]["spec"]
+
+
+def tls_volume(objs):
+    sts = one(objs, "StatefulSet")
+    return [v for v in sts["spec"]["template"]["spec"]["volumes"] if v["name"] == "tls"][0]["secret"]
+
+
+def cert_manager():
+    cm = ["--set", "tls.certManager.enabled=true", "--set", "tls.certManager.issuerRef.name=my-ca"]
+    # an existing Secret: the files keep their names, the CA key is ca.pem unless told otherwise
+    sec = tls_volume(render(*BASE))
+    assert sec["secretName"] == "rs-tls" and sec["items"][0] == {"key": "ca.pem", "path": "ca.pem"}, sec
+    sec = tls_volume(render(*BASE, "--set", "tls.caKey=ca.crt"))
+    assert sec["items"][0] == {"key": "ca.crt", "path": "ca.pem"}, sec
+    # cert-manager: a Certificate, its Secret, ca.crt mapped to the file ca.pem
+    objs = render(*cm)
+    cert = one(objs, "Certificate", "rs-ringstore")
+    spec = cert["spec"]
+    assert spec["secretName"] == "rs-ringstore-tls" and spec["commonName"] == "ringstore", spec
+    assert spec["dnsNames"] == ["ringstore"] and spec["issuerRef"] == {"name": "my-ca", "kind": "Issuer", "group": "cert-manager.io"}
+    assert set(spec["usages"]) == {"digital signature", "server auth", "client auth"}, spec["usages"]
+    assert spec["duration"] == "8760h" and spec["renewBefore"] == "720h", spec
+    assert spec["privateKey"]["algorithm"] == "ECDSA" and spec["privateKey"]["size"] == 256
+    sec = tls_volume(objs)
+    assert sec["secretName"] == "rs-ringstore-tls" and sec["items"][0] == {"key": "ca.crt", "path": "ca.pem"}, sec
+    assert "Certificate" not in kinds(render(*BASE))
+    objs = render(*cm, "--set", "tls.certManager.issuerRef.kind=ClusterIssuer")
+    assert one(objs, "Certificate")["spec"]["issuerRef"]["kind"] == "ClusterIssuer"
+    fails(*cm[:2], message="issuerRef.name is required")
+    fails(*cm, "--set", "tls.existingSecret=x", message="exclusive")
+    fails(*cm, "--set", "tls.certManager.issuerRef.kind=Foo", message="issuerRef")
+    # an annotation for a tool that restarts after a renewed certificate
+    objs = render(*BASE, "--set-string", "statefulSetAnnotations.reloader\\.stakater\\.com/auto=true")
+    assert one(objs, "StatefulSet")["metadata"]["annotations"] == {"reloader.stakater.com/auto": "true"}
+    assert "annotations" not in one(render(*BASE), "StatefulSet")["metadata"]
 
 
 def switches():
@@ -260,7 +296,7 @@ def every_option_is_one_the_program_reads():
 
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
          api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
-         persistence, switches, names, config_values, signals, events, schema_refuses,
+         persistence, cert_manager, switches, names, config_values, signals, events, schema_refuses,
          every_option_is_one_the_program_reads]
 
 

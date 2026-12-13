@@ -32,6 +32,19 @@ checkout with `--set image.repository=YOUR/REGISTRY/ringstore`.
 
    The last command prints `secret/ringstore-tls created`. Plan the renewal:
    a replica reads the files when it starts.
+
+   **With cert-manager** (an `Issuer` or `ClusterIssuer` that signs with a CA is in the
+   cluster) leave this step out and set `tls.certManager.enabled=true` and
+   `tls.certManager.issuerRef.name=ISSUER` (and `.kind=ClusterIssuer` for a cluster
+   issuer) in the next step: the chart makes the `Certificate` (the name `ringstore`,
+   server and client use, an ECDSA P-256 key, 1 year, renewed 30 days before the end)
+   and mounts its Secret, mapping the key `ca.crt` of cert-manager to the file `ca.pem`.
+   **A renewed certificate is read when a replica starts**, so after a renewal restart
+   the replicas (`kubectl rollout restart statefulset/ringstore`), or set
+   `statefulSetAnnotations` for a tool that does it, such as Reloader
+   (`reloader.stakater.com/auto: "true"`). A replica that is not restarted keeps
+   the old certificate until it expires, and then its peers refuse it. Reading a
+   renewed certificate without a restart is not built. **Not run:** a renewal in a cluster.
 2. Install:
 
    ```
@@ -76,12 +89,17 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 | `image.pullPolicy`, `imagePullSecrets` | `IfNotPresent`, none | |
 | `replicaCount` | `3` | replicas fill each other's empty slots: use at least 2 |
 | `clusterDomain` | `cluster.local` | for the name repair uses to find the peers |
-| `tls.existingSecret` | none, **required** | Secret with `ca.pem`, `tls.crt`, `tls.key` |
+| `tls.existingSecret` | none, **required** unless `tls.certManager.enabled` | Secret with `ca.pem`, `tls.crt`, `tls.key`; exclusive with `tls.certManager.enabled` |
+| `tls.caKey` | `ca.pem` | the key of the CA in that Secret (`ca.crt` for a Secret that cert-manager made) |
+| `tls.certManager.enabled` | `false` | the chart makes a `Certificate` and uses its Secret |
+| `tls.certManager.issuerRef.name`, `.kind`, `.group` | none, **required** when enabled, `Issuer`, `cert-manager.io` | the issuer; `kind` is `Issuer` or `ClusterIssuer` |
+| `tls.certManager.duration`, `.renewBefore` | `8760h`, `720h` | 1 year, renewed 30 days before the end |
+| `statefulSetAnnotations` | none | annotations of the StatefulSet, for a tool that restarts it after a renewed certificate |
 | `config.step` | `10` | seconds per slot |
 | `config.windowSlots` | `6` | slots per window file (1 minute) |
 | `config.signals` | `[]` | optional signals, each costs series: `[crate]` keeps the CPU of containers in cores ([read-api.md](read-api.md)); `[start]` (with `[crate]` for a CPU recommendation: [read-api.md](read-api.md)) keeps the start time of every container, which marks a restart ([read-api.md](read-api.md)); `[throttle]` keeps how much a container is throttled by its CPU limit, from a second request per node to `/metrics/cadvisor` (not measured yet: see [read-api.md](read-api.md)); `[memkinds]`, `[diskio]` and `[psi]` keep more series of containers from the same request (see [read-api.md](read-api.md)); an unknown name is refused |
 | `events.enabled`, `events.retention` | `false`, `31536000` | the log of terminations of containers and evictions of pods ([read-api.md](read-api.md)): a watch on all pods, so the ClusterRole also gets `watch` on pods; `retention` in seconds (365 days). Off: no thread, no files, no right |
-| `config.rawRetention`, `config.retention` | `1209600`, `2592000` | seconds the 10 s and the 30 s data are kept (14 and 30 days; the first was 7 days before the release that has `crate`). The volume defaults (`persistence.size` `1Gi`, `emptyDirSizeLimit` `512Mi`) are **not sized for 14 days of a large cluster**: a synthetic week of 5 000 series was 1.3 GB ([deploy.md](deploy.md)), so size the volume for your number of series |
+| `config.rawRetention`, `config.retention` | `1209600`, `2592000` | seconds the 10 s and the 30 s data are kept (14 and 30 days; the first was 7 days before the release that has `crate`). The volume defaults (`persistence.size` `1536Mi`, `emptyDirSizeLimit` `512Mi`) are **not sized for 14 days of a large cluster**: a synthetic week of 5 000 series was 1.3 GB ([deploy.md](deploy.md)), so size the volume for your number of series |
 | `config.statsEvery`, `config.repairEvery` | `30`, `60` | seconds |
 | `config.maxClockSkew` | `60` | seconds; `0` = **no check of the clock** (dangerous: a wrong clock stores wrong data) |
 | `config.readyWindow`, `config.readyGrace` | `600`, `180` | readiness, see [readiness.md](readiness.md) |
@@ -95,7 +113,7 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 | `api.apiService.create` | `false` | **takes the place of metrics-server's APIService** (same name; Helm does not take over an APIService it does not own, so remove metrics-server's first; not run) |
 | `api.apiService.caBundle` | none, required if `create` | base64 of the CA that signed `api.existingSecret`'s `tls.crt` |
 | `persistence.enabled` | `false` | a volume per replica; off = `emptyDir` |
-| `persistence.size`, `.storageClass`, `.accessModes` | `1Gi`, cluster default, `[ReadWriteOnce]` | |
+| `persistence.size`, `.storageClass`, `.accessModes` | `1536Mi` (1.5 GiB), cluster default, `[ReadWriteOnce]` | |
 | `persistence.emptyDirSizeLimit` | `512Mi` | when `persistence.enabled` is off |
 | `resources` | request 10m, 16Mi; limit 64Mi memory | the measured peak is 4 to 12 MiB ([deploy.md](deploy.md)) |
 | `serviceAccount.create`, `.name`, `.annotations` | `true`, generated, none | |
@@ -120,6 +138,19 @@ of range, a bad pull policy; and that every `--option` the chart passes is
 one `src/ringstore.nim` reads. (It caught a real fault: Helm wrote
 `retention: 2592000` as `2.592e+06`; the chart now writes integers.) Results:
 `build/helm_check.xml` (JUnit). CI job `chart`.
+
+**Home cluster (2026-12-14), the chart of this tree with the published image 0.2.0, cert-manager
+of the cluster**: a test `Issuer` of kind CA (a self-signed root made by cert-manager),
+`tls.certManager.enabled=true` and `persistence.enabled=true`: `helm upgrade --install --wait`
+made the `Certificate` (Ready after 18 s), its Secret with `ca.crt`, `tls.crt`, `tls.key`, 3 of 3
+`Ready`, 3 volumes of `1536Mi` `Bound`; the replicas repaired each other over TLS 1.3
+(`repair_passes` rising, `repair_errors=0`). A renewal was forced (the revision of the
+Certificate went from 1 to 3, the Secret changed); the replicas that were not restarted went on
+working; **one replica restarted with the new certificate repaired with the two that held the old
+one** (`repair_errors=0`, 4 slots filled), so a rolling restart after a renewal works with a mixed
+set. The test namespace was removed afterwards. **Not run:** the end of the validity of an old
+certificate (what a replica that is never restarted does), a CA that is renewed, an `Issuer` other
+than a CA one, Reloader.
 
 **Home cluster (2026-12-10)**, Helm 3.20.0, Kubernetes 1.36, 6 nodes, the
 static image: `helm install` with volumes (1 Gi, `directpv-min-io`) and the
