@@ -3,7 +3,7 @@
 ##
 ##   ringstore run  --server=https://HOST:PORT --server-name=NAME --ca=FILE
 ##                  [--cert=FILE --key=FILE | --token-file=FILE] --data=DIR [--step=10]
-##                  [--window-slots=6] [--raw-retention=SECONDS (7 days)]
+##                  [--window-slots=6] [--raw-retention=SECONDS (14 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
 ##                  [--stats-every=60] [--signals=crate,start,throttle,memkinds,diskio,psi]
@@ -161,7 +161,7 @@ proc run(opts: Table[string, string]) =
   let duration = parseInt(opts.getOrDefault("duration", "0"))
   var st = newStore(opts["data"], parseInt(opts.getOrDefault("window-slots", "6")),
                     defaultLevels(step,
-                      parseInt(opts.getOrDefault("raw-retention", $(7 * 86400))),
+                      parseInt(opts.getOrDefault("raw-retention", $(14 * 86400))),
                       parseInt(opts.getOrDefault("retention", $(30 * 86400)))))
   st.maintain(int64(epochTime()))   # seal what an earlier run left
   let repairing = "peers" in opts or "peer-dns" in opts

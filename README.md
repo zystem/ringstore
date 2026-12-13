@@ -15,7 +15,7 @@ There is no database and no leader.
 Use it when:
 
 - you want **one small component** that both answers `metrics.k8s.io` and
-  remembers 7 days of every series (30 days at a coarser step), instead of
+  remembers 14 days of every series (30 days at a coarser step), instead of
   metrics-server with a short memory;
 - you can give each replica a disk (a volume, or an `emptyDir` that the other
   replicas refill).
@@ -93,7 +93,7 @@ the objects it would create (cut here to what matters). Look at:
   release.
 - **`StatefulSet`**: `replicas: 3`; the image is `ghcr.io/zystem/ringstore:0.1.1`;
   the arguments hold `--peer-dns=ringstore.monitoring.svc.cluster.local:8443`,
-  `--retention=2592000` and `--raw-retention=604800`; the data is an
+  `--retention=2592000` and `--raw-retention=1209600`; the data is an
   `emptyDir` of 512Mi, which the other replicas refill (for a volume that
   survives, add `--set persistence.enabled=true --set persistence.size=...`).
 - **`Service`**: the headless one with `publishNotReadyAddresses: true`.

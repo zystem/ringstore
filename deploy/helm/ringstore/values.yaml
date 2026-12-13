@@ -18,7 +18,7 @@ replicaCount: 3
 config:
   step: 10                  # seconds per slot
   windowSlots: 6            # slots per window file (1 minute)
-  rawRetention: 604800      # seconds the 10 s data is kept (7 days)
+  rawRetention: 1209600     # seconds the 10 s data is kept (14 days: a 14-day p95 of `crate` needs it)
   retention: 2592000        # seconds the 30 s data is kept (30 days)
   statsEvery: 30            # seconds between the stats lines of the log
   repairEvery: 60           # seconds between repair passes, at most
