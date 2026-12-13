@@ -4,6 +4,9 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Added** to the chart: `tls.certManager.enabled` makes a cert-manager `Certificate` (the name `ringstore`, server and client use, ECDSA P-256, 1 year, renewed 30 days before the end) and uses its Secret; `tls.caKey` names the key of the CA in a Secret (`ca.crt` for cert-manager's); `statefulSetAnnotations`. A renewed certificate is still read when a replica starts: restart the replicas after a renewal ([docs/helm.md](docs/helm.md)).
+- **Changed** the chart's default `persistence.size` from `1Gi` to `1536Mi` (1.5 GiB). A claim that exists keeps its size.
+
 ## 0.2.0 - 2026-12-13
 
 - **Changed** the default of `--raw-retention` (chart `config.rawRetention`) from 7 to 14 days (`1209600`), so that a 14-day p95 of `crate` can be read from level 0. The disk for the raw data doubles, and the chart's default volume (`1Gi`, or `512Mi` for an `emptyDir`) is not sized for it on a large cluster: size it for the number of series ([docs/helm.md](docs/helm.md)). Set `config.rawRetention=604800` to keep 7 days.

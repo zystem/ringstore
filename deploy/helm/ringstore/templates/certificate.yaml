@@ -1,0 +1,30 @@
+{{- if .Values.tls.certManager.enabled }}
+{{- $cm := .Values.tls.certManager }}
+{{- $issuer := required "tls.certManager.issuerRef.name is required when tls.certManager.enabled is true" $cm.issuerRef.name }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "ringstore.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ringstore.labels" . | nindent 4 }}
+spec:
+  secretName: {{ include "ringstore.fullname" . }}-tls
+  commonName: ringstore
+  dnsNames:
+    - ringstore
+  duration: {{ $cm.duration }}
+  renewBefore: {{ $cm.renewBefore }}
+  usages:
+    - digital signature
+    - server auth
+    - client auth
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $issuer }}
+    kind: {{ $cm.issuerRef.kind }}
+    group: {{ $cm.issuerRef.group }}
+{{- end }}

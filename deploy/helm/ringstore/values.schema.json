@@ -106,6 +106,41 @@
       "properties": {
         "existingSecret": {
           "type": "string"
+        },
+        "caKey": {
+          "type": "string",
+          "minLength": 1
+        },
+        "certManager": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "issuerRef": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": ["Issuer", "ClusterIssuer"]
+                },
+                "group": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
+            },
+            "duration": {
+              "type": "string"
+            },
+            "renewBefore": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
@@ -254,6 +289,9 @@
       "additionalProperties": false
     },
     "podAnnotations": {
+      "type": "object"
+    },
+    "statefulSetAnnotations": {
       "type": "object"
     },
     "podLabels": {
