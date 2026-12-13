@@ -9,6 +9,6 @@ bin           = @["ringstore"]
 
 # Dependencies
 
-# nim-bearssl from the fork with TLS 1.3 (zystem/BearSSL underneath), pinned to a commit.
+# nim-bearssl from the fork with TLS 1.3 (zystem/BearSSL underneath), pinned to a commit: v0.3.1.4, BearSSL v0.6.1-tls13.4.
 requires "nim >= 2.2.4",
-         "https://github.com/zystem/nim-bearssl#33b8f42c6eb45944141e6885d6f1680ca8065f5b"
+         "https://github.com/zystem/nim-bearssl#24c74180291842d636d123131d2118ac4f19134f"
