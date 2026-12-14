@@ -77,13 +77,6 @@
         "readyGrace": {
           "type": "integer",
           "minimum": 0
-        },
-        "signals": {
-          "type": "array",
-          "items": {
-            "enum": ["crate", "start", "throttle", "memkinds", "diskio", "psi"]
-          },
-          "uniqueItems": true
         }
       },
       "additionalProperties": false
@@ -91,9 +84,6 @@
     "events": {
       "type": "object",
       "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
         "retention": {
           "type": "integer",
           "minimum": 1

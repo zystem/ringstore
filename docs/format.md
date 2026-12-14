@@ -26,7 +26,7 @@ and start empty. Replica repair fills the new directory from a peer.
 
 ### The log of terminations
 
-`events/ev-YYYYMMDD.txt` (only with `--events`, see [read-api.md](read-api.md)): one file per UTC day of the hour of
+`events/ev-YYYYMMDD.txt` (see [read-api.md](read-api.md)): one file per UTC day of the hour of
 the termination. Text: the line `ringstore-events 1`, one record per line sorted by id, 19 fields by tab (kind,
 reason, reason text, exit code, namespace, pod, uid, container, node, hour, first, last, count, missed, restart count,
 working set, memory limit, memory request, qos; `-` is empty; the numbers for kind, reason and qos are the
@@ -101,7 +101,7 @@ values. Not tested: no pair of keys with one FNV-1a 64 hash is known to us.
 | `corrupt_files` | files moved aside as `.bad` |
 | `verified_files`, `bytes_verified` | files and bytes that passed a whole-file check |
 | `write_errors` | files that could not be written, or read for a seal |
-| `events`, `event_seen` | records written (new or changed), and records the watch gave (with `--events`) |
+| `events`, `event_seen` | records written (new or changed), and records the watch gave |
 | `event_relists`, `event_errors` | full lists of the pods (the first, and after a watch that expired or kept failing), and errors of the watch or of a file |
 | `event_corrupt_files`, `event_repaired` | day files moved aside, and records taken from a peer |
 

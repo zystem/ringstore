@@ -247,29 +247,18 @@ def config_values():
     assert one(objs, "StatefulSet")["spec"]["replicas"] == 2
 
 
-def signals():
-    assert not [a for a in args_of(render(*BASE)) if a.startswith("--signals")]       # off by default
-    assert "--signals=crate" in args_of(render(*BASE, "--set", "config.signals={crate}"))
-    assert "--signals=crate,start,throttle,memkinds,diskio,psi" in args_of(render(*BASE, "--set", "config.signals={crate,start,throttle,memkinds,diskio,psi}"))
-    try:
-        render(*BASE, "--set", "config.signals={nope}")
-    except RuntimeError:
-        return
-    raise AssertionError("an unknown signal was accepted")
-
-
-def events():
+def signals_and_events_are_always_on():
     objs = render(*BASE)
-    assert "--events" not in args_of(objs)
-    role = one(objs, "ClusterRole", "rs-ringstore-ns1")
-    pods = [r for r in role["rules"] if r["resources"] == ["pods"]][0]
-    assert pods["verbs"] == ["list"], pods                       # no watch unless events are on
-    objs = render(*BASE, "--set", "events.enabled=true", "--set", "events.retention=86400")
     a = args_of(objs)
-    assert "--events" in a and "--event-retention=86400" in a, a
+    assert not [x for x in a if x.startswith("--signals") or x == "--events"], a      # the switches are gone
+    assert "--event-retention=31536000" in a, a
     role = one(objs, "ClusterRole", "rs-ringstore-ns1")
     pods = [r for r in role["rules"] if r["resources"] == ["pods"]][0]
-    assert pods["verbs"] == ["list", "watch"], pods
+    assert pods["verbs"] == ["list", "watch"], pods                  # the pod watch of the events log
+    assert "--event-retention=86400" in args_of(render(*BASE, "--set", "events.retention=86400"))
+    # the values of the removed switches are refused by the schema, not ignored in silence
+    fails(*BASE, "--set", "config.signals={crate}", message="signals")
+    fails(*BASE, "--set", "events.enabled=true", message="enabled")
 
 
 def schema_refuses():
@@ -296,7 +285,7 @@ def every_option_is_one_the_program_reads():
 
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
          api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
-         persistence, cert_manager, switches, names, config_values, signals, events, schema_refuses,
+         persistence, cert_manager, switches, names, config_values, signals_and_events_are_always_on, schema_refuses,
          every_option_is_one_the_program_reads]
 
 

@@ -28,8 +28,8 @@ replica never sees the request.
 | `nodes` | `.../nodes?node=&metric=` | the lanes of the pods of a node, or the node's own series | `node` and `metric` (required); the same optional ones |
 | `events` | `.../events` | the terminations of containers and the evictions of pods, one record per line, fields by tab (below) | `kind` (`terminated`, `evicted`), `reason`, `namespace`, `from`, `to` (unix seconds) |
 
-**`crate`: the CPU of a container in cores.** Off by default; `--signals=crate` (chart: `config.signals={crate}`)
-adds one series per container with the key `crate<TAB>node<TAB>namespace<TAB>pod<TAB>container`. A value is the
+**`crate`: the CPU of a container in cores.** Always on (before the release that removed the switches: `--signals=crate`).
+One series per container with the key `crate<TAB>node<TAB>namespace<TAB>pod<TAB>container`. A value is the
 increase of the container's CPU counter over the increase of the kubelet's own timestamp, between two observations of
 the same container: `0.25` is a quarter of a core. It is a gauge, so on level 1 and above `agg=max` is the **peak in
 cores** of the window, `avg` the mean and `count` the coverage (`agg=count`); `workloads?metric=crate` and
@@ -38,12 +38,11 @@ no rate: the first value of a series, an observation that cAdvisor repeated (sam
 went down (a restart or a new instance), a gap of more than `max(3 steps, 30 s)` between two observations. The peak
 has the resolution of what the kubelet reports, about 10 s: a burst shorter than that is not seen. For a p95 over 14
 days read level 0 of `crate`; the default `--raw-retention` is 14 days (1209600 s; it was 7 days before the release that has `crate`), so it needs no setting, but a replica that was set to less must be set back; older time has `max` and `avg` only (no distribution is
-kept). **For a recommendation of CPU switch on `crate` and `start` together** (`--set 'config.signals={crate,start}'`): `crate` is the CPU in cores, but it finds a restart only by a counter that went down, so `cstart` (a new start time) is what marks a new instance of the container; the coarse extrema of `ccpu` are cumulative seconds and cannot be used instead. The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
+kept). **For a recommendation of CPU read `crate` and `start` together**: `crate` is the CPU in cores, but it finds a restart only by a counter that went down, so `cstart` (a new start time) is what marks a new instance of the container; the coarse extrema of `ccpu` are cumulative seconds and cannot be used instead. The counter `ccpu` stays; its extrema on a coarse level are cumulative CPU seconds, not cores. Added after 0.1.1.
 
-**`events`: why a container was restarted or a pod evicted.** Off by default; `--events` (chart: `events.enabled=true`,
-`events.retention`, 365 days by default) starts a thread that **watches the pods** and writes a record when the
-kubelet writes a termination into the pod's status. It needs the verbs `list` and `watch` on pods (the chart adds
-`watch` only when events are on). Kubernetes keeps only the last termination of a container (`lastState`) and a
+**`events`: why a container was restarted or a pod evicted.** Always on (chart: `events.retention`, 365 days by default; before the release that removed the switches: `--events`)
+runs a thread that **watches the pods** and writes a record when the
+kubelet writes a termination into the pod's status. It needs the verbs `list` and `watch` on pods (the chart gives both). Kubernetes keeps only the last termination of a container (`lastState`) and a
 count (`restartCount`), so a status that is not read before the next restart is lost: this is why the log watches
 and does not poll. When the count jumps by more than one, the ones that were overwritten are counted in `missed`
 of the record of the one that is left. **Two restarts that the kubelet writes in one status cannot be told apart**:
@@ -75,8 +74,7 @@ ends with the larger count of each record. A status that is already in the pod w
 termination) is recorded once; what happened before that and was overwritten is not known. Not run: the cost of the
 watch on a real API server, and the time between a kill and its record.
 
-**`cstart`: the start time of a container.** Off by default; `--signals=start` (chart: `config.signals={start}`) adds
-one series per container with the key `cstart<TAB>node<TAB>namespace<TAB>pod<TAB>container`, from the line
+**`cstart`: the start time of a container.** Always on (before: `--signals=start`). One series per container with the key `cstart<TAB>node<TAB>namespace<TAB>pod<TAB>container`, from the line
 `container_start_time_seconds` of the answer ringstore already reads (no new request). The value is the **start time of
 the running instance in unix seconds**; it is the same for as long as the instance lives, and a new value means the
 container was restarted. On level 1 and above read `last`, `min` and `max`: `min` below `max` means a restart inside the
@@ -86,8 +84,7 @@ is in the pod status, which ringstore does not read yet). It does not change `cr
 restart only by a counter that went down, so a new instance whose counter has already passed the old one by the next
 scrape is not seen. Added after 0.1.1.
 
-**`cthr` and `cthrs`: CPU throttling of a container.** Off by default; `--signals=throttle` (chart:
-`config.signals={throttle}`) makes a second request per node, to `/metrics/cadvisor` (a larger answer than
+**`cthr` and `cthrs`: CPU throttling of a container.** Always on (before: `--signals=throttle`). A second request per node is made, to `/metrics/cadvisor` (a larger answer than
 `/metrics/resource`; its cost is not measured yet), and keeps two series per container, with the key
 `cthr<TAB>node<TAB>namespace<TAB>pod<TAB>container` and `cthrs<TAB>...`. `cthr` is the **share of the CFS periods in
 which the container was throttled**, from 0 to 1: the increase of `container_cpu_cfs_throttled_periods_total` over the
@@ -99,9 +96,8 @@ no period in the interval: it was idle or has **no CPU limit**, and the two cann
 pod's own cgroup (`container=""`) and the pause container (`POD`) are left out. A failed request to cadvisor counts in
 `cadvisor_errors` of the stats line and does not stop the resource series of that round. Added after 0.1.1.
 
-**`memkinds`, `psi` and `diskio`: more of what cadvisor knows about a container.** Each is its own value of
-`--signals` (chart: `config.signals`), off by default, and all of them, with `throttle`, share **one** request per
-node to `/metrics/cadvisor` (so switching on a second one costs series, not another request). The key is
+**`memkinds`, `psi` and `diskio`: more of what cadvisor knows about a container.** They are always on (before: values of `--signals`), and all of them, with `throttle`, share **one** request per
+node to `/metrics/cadvisor` (so each one costs series, not another request). The key is
 `<name><TAB>node<TAB>namespace<TAB>pod<TAB>container` as for `cthr`; the pod's own cgroup (`container=""`) and the
 pause container (`POD`) are left out; the bodies and `agg` are those of `ccpu`; a slot has no value when there is no
 rate (see `crate`). All of them are gauges, so read `max` for the worst observation of a window.
