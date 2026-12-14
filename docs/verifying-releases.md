@@ -1,6 +1,6 @@
 # Verifying a release
 
-Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11, 0.2.0 on 2026-12-13, 0.2.1 and 0.3.0 on 2026-12-14 (see the end
+Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11, 0.2.0 on 2026-12-13, 0.2.1, 0.3.0 and 0.3.1 on 2026-12-14 (see the end
 of the page for what passed and what did not).
 
 Every release (a tag `vX.Y.Z`) is built by the release workflow on a
@@ -92,6 +92,8 @@ It prints `Good "git" signature for ... with ED25519 key SHA256:lW4afK66...`.
 The release assets are verified as above, independently of the tag.
 
 ## What was run
+
+**2026-12-14 on the release 0.3.1** (tag `v0.3.1` on `548051b`, workflow run 49213759012, success), from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal; `cosign verify-blob` with the identity of the tag and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for `ghcr.io/zystem/ringstore:0.3.1` and `ghcr.io/zystem/charts/ringstore:0.3.1`: passed; `gh attestation verify` passed for the binary, the chart `.tgz` and the image; the binary prints its usage; `helm show chart` with no login (registry config empty): version 0.3.1; `git tag -v` with only the `allowed_signers` of this page: `Good "git" signature` with `SHA256:lW4afK66...`. **Not run for 0.3.1:** the install in a cluster.
 
 **2026-12-14 on the release 0.3.0** (tag `v0.3.0` on `df1ce12`, workflow run 49197261017, success), from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal; `cosign verify-blob` with the identity of the tag and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for `ghcr.io/zystem/ringstore:0.3.0` and `ghcr.io/zystem/charts/ringstore:0.3.0`: passed; `gh attestation verify` passed for the binary, the chart `.tgz` and the image; the binary prints its usage and stops with `--signals was removed: ...` and `--events was removed: ...` when given those options; `helm show chart` and `helm show values` with no login (registry config empty): version 0.3.0, no `signals` in the values; `git tag -v` with only the `allowed_signers` of this page: `Good "git" signature` with `SHA256:lW4afK66...`. **Not run for 0.3.0:** the install in a cluster.
 
