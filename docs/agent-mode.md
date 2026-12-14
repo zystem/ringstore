@@ -29,7 +29,7 @@ the same numbers.
 | exposition | none | `GET /metrics`, plain HTTP, own port |
 | events log | kept 365 days | kept for the expose window, on a small volume |
 | memory budget | to be reviewed | **8 MiB**, if it fits (not measured) |
-| signals and events | off by default | **on by default** (what kubik needs); the switches may go |
+| signals and events | off by default (0.2.x) | **always on** (what kubik needs): the switches `--signals` and `--events` are removed (decided 2026-12-14) |
 
 The budget of the agent is the old 8 MiB; the budget of the store mode is open. The
 cost of the signals (about 0.4 KiB per series, measured on a stand-in API on
@@ -78,7 +78,7 @@ then is a percentile "of the scrape samples", one slot per scrape.
 ## The metrics
 
 Labels of a container series: `node`, `namespace`, `pod`, `container`. All are gauges
-(a rate is a gauge, no `_total`). Only the signals that are on are exposed.
+(a rate is a gauge, no `_total`). Every signal is always on, so a series is exposed when its value exists.
 
 | Metric | Type | Labels | Source series |
 |---|---|---|---|
@@ -104,10 +104,10 @@ Labels of a container series: `node`, `namespace`, `pod`, `container`. All are g
 | `ringstore_node_memory_working_set_bytes` | gauge | node | `nmem` |
 | `ringstore_node_memory_working_set_bytes_max` | gauge | node | `nmem`, max of the window |
 | `ringstore_info` | gauge, 1 | version | the program |
-| `ringstore_signal_enabled` | gauge, 1 or 0 | signal = `crate`, `start`, `throttle`, `memkinds`, `psi`, `diskio`, `events` | the settings |
 
-`ringstore_signal_enabled` lets a reader say "signal X is not enabled" instead of
-showing nothing.
+There is no `ringstore_signal_enabled`: every signal and the events log are always on, so
+a missing series means the kubelet did not send the value (for example no PSI), not a switch
+that is off.
 
 ### Terminations (the events log)
 
@@ -145,7 +145,6 @@ the series do not need one.
 
 - The name of the switch for the mode (`agent`?) and what the chart does with the
   replicas, the read API and `APIService` in agent mode.
-- Whether the switches the options `signals` and `events` are removed, or only default to on.
 - The real cost in a cluster: memory of the agent with all signals, the time to render
   the text, the size of the answer. To be measured in `admin@home`.
 - TLS through cert-manager.

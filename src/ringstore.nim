@@ -6,8 +6,7 @@
 ##                  [--window-slots=6] [--raw-retention=SECONDS (14 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
 ##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
-##                  [--stats-every=60] [--signals=crate,start,throttle,memkinds,diskio,psi]
-##                  [--events [--event-retention=SECONDS (365 days)]]
+##                  [--stats-every=60] [--event-retention=SECONDS (365 days)]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
 ##                  [--ready-window=600] [--ready-grace=180] [--max-clock-skew=60]
@@ -19,7 +18,7 @@
 ##
 ## Stats lines go to stderr: one line of key=value every --stats-every seconds.
 ##
-## With --events a thread watches the pods and keeps the terminations of containers and the evictions of
+## A thread watches the pods and keeps the terminations of containers and the evictions of
 ## pods (podevents.nim, events.nim, docs/read-api.md): it needs the right to list and watch pods.
 ##
 ## Owners of pods (owners.nim) are listed (pods as PartialObjectMetadata, 10
@@ -229,34 +228,18 @@ proc run(opts: Table[string, string]) =
   var flushMsMax = 0
   var lastStats = started
   var cpuStart = cpuMs()
-  # the optional signals (--signals=crate,...): none by default
-  var crateOn = false
-  var throttleOn = false
-  var startOn = false
-  var memkindsOn = false
-  var diskioOn = false
-  var psiOn = false
-  for sig in opts.getOrDefault("signals", "").split(','):
-    case sig
-    of "": discard
-    of "crate": crateOn = true
-    of "throttle": throttleOn = true
-    of "start": startOn = true
-    of "memkinds": memkindsOn = true
-    of "diskio": diskioOn = true
-    of "psi": psiOn = true
-    else: quit "unknown signal in --signals: " & sig & " (known: crate, start, throttle, memkinds, diskio, psi)", 2
-  let cadvisorOn = throttleOn or memkindsOn or diskioOn or psiOn   # one request per node serves them all
-  let eventsOn = "events" in opts
+  # every signal and the events log are always on; the switches --signals and --events were removed
+  for gone in ["signals", "events"]:
+    if gone in opts:
+      quit "--" & gone & " was removed: every signal and the events log are always on (drop the option)", 2
   let eventRetention = parseInt(opts.getOrDefault("event-retention", $(365 * 86400)))
-  if eventsOn:
-    var evTh {.global.}: Thread[WatchArgs]
-    createThread(evTh, watchPods, WatchArgs(host: server.hostname,
-      port: (if server.port.len > 0: parseInt(server.port) else: 443),
-      serverName: opts.getOrDefault("server-name", server.hostname),
-      tokenFile: opts.getOrDefault("token-file", ""), caPem: readFile(opts["ca"]),
-      certPem: (if "cert" in opts: readFile(opts["cert"]) else: ""),
-      keyPem: (if "key" in opts: readFile(opts["key"]) else: ""), dir: opts["data"]))
+  var evTh {.global.}: Thread[WatchArgs]
+  createThread(evTh, watchPods, WatchArgs(host: server.hostname,
+    port: (if server.port.len > 0: parseInt(server.port) else: 443),
+    serverName: opts.getOrDefault("server-name", server.hostname),
+    tokenFile: opts.getOrDefault("token-file", ""), caPem: readFile(opts["ca"]),
+    certPem: (if "cert" in opts: readFile(opts["cert"]) else: ""),
+    keyPem: (if "key" in opts: readFile(opts["key"]) else: ""), dir: opts["data"]))
   var rater = newRater(max(3 * step, 30))      # a rate over a longer gap would hide a burst
   var s: Sample
   var key = newStringOfCap(160)
@@ -287,23 +270,22 @@ proc run(opts: Table[string, string]) =
       key.add s.container
       # the slot of the scrape round, not the kubelet timestamp: cgroup stats
       # can be older than one step, and a slot holds the latest value known
-      if eventsOn and storing and s.kind == kContainerMem:
+      if storing and s.kind == kContainerMem:
         noteMem(s.namespace & "\x1f" & s.pod & "\x1f" & s.container,
                 (if s.tsMs > 0: s.tsMs div 1000 else: roundSlot * step), int64(s.value))
       if storing and s.kind == kContainerStart:
         # the start time of the instance: the same for every replica, a new value is a restart
-        if startOn:
-          rkey.setLen 0
-          rkey.add "cstart"
-          for i in 4 ..< key.len: rkey.add key[i]
-          st.add(rkey, roundSlot, s.value)
-          inc starts
+        rkey.setLen 0
+        rkey.add "cstart"
+        for i in 4 ..< key.len: rkey.add key[i]
+        st.add(rkey, roundSlot, s.value)
+        inc starts
       elif storing:
         st.add(key, roundSlot, s.value)
         if apiOn:
           shared.record(key, (if s.tsMs > 0: s.tsMs else: roundSlot * step * 1000), s.value)
         inc samples
-        if crateOn and s.kind == kContainerCpu:
+        if s.kind == kContainerCpu:
           var cores: float64
           if rater.rate(keyHash(key), s.tsMs, s.value, roundSlot, cores):
             rkey.setLen 0
@@ -324,10 +306,8 @@ proc run(opts: Table[string, string]) =
     if not storing or not parseLine(line, s, cadvisor = true): return
     if s.container.len == 0 or s.container == "POD": return
     case s.kind
-    of kCfsPeriods, kCfsThrottled, kCfsSeconds: (if not throttleOn: return)
-    of kMemRss, kMemCache, kMemFail: (if not memkindsOn: return)
-    of kFsRead, kFsWrite: (if not diskioOn: return)
-    of kPsiCpu, kPsiMemWait, kPsiMemStall, kPsiIo: (if not psiOn: return)
+    of kCfsPeriods, kCfsThrottled, kCfsSeconds, kMemRss, kMemCache, kMemFail, kFsRead, kFsWrite,
+       kPsiCpu, kPsiMemWait, kPsiMemStall, kPsiIo: discard
     else: return
     key.setLen 0
     key.add kindCodes[s.kind]
@@ -427,28 +407,27 @@ proc run(opts: Table[string, string]) =
         let status = c.get("/api/v1/nodes/" & n & "/proxy/metrics/resource",
                            "text/plain", onLine)
         if status != 200: inc errors else: inc answered
-        if cadvisorOn:
-          perRate.clear()
-          fsAcc.clear()
-          thrRate.clear()
-          try:       # a node without cadvisor must not cost the round its resource series
-            if c.get("/api/v1/nodes/" & n & "/proxy/metrics/cadvisor", "text/plain", onCadLine) != 200:
-              inc cadvisorErrors
-            elif storing:
-              for name, acc in fsAcc:
-                if not acc.bad:
-                  st.add(name, roundSlot, acc.sum)
-                  inc throttleRates
-          except CatchableError as e:
+        perRate.clear()
+        fsAcc.clear()
+        thrRate.clear()
+        try:       # a node without cadvisor must not cost the round its resource series
+          if c.get("/api/v1/nodes/" & n & "/proxy/metrics/cadvisor", "text/plain", onCadLine) != 200:
             inc cadvisorErrors
-            stderr.writeLine "cadvisor: ", n, ": ", e.msg
+          elif storing:
+            for name, acc in fsAcc:
+              if not acc.bad:
+                st.add(name, roundSlot, acc.sum)
+                inc throttleRates
+        except CatchableError as e:
+          inc cadvisorErrors
+          stderr.writeLine "cadvisor: ", n, ": ", e.msg
       if answered * 2 > nodes.len: rd.lastRoundOk = epochTime()   # a good round
       roundMsMax = max(roundMsMax, int((getMonoTime() - t0).inMilliseconds))
       inc rounds
-      if eventsOn and rounds mod 360 == 0:
+      if rounds mod 360 == 0:
         pruneEvents(opts["data"], int64(epochTime()), eventRetention)
         sweepMem(int64(epochTime()), 3600)
-      if (crateOn or cadvisorOn) and rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
+      if rounds mod 60 == 0: rater.sweep(roundSlot, int64(600 div step + 1))
       if apiOn and rounds mod 30 == 0: shared.prune((roundSlot * step - 2 * apiMaxAge) * 1000)
     except CatchableError as e:
       inc errors
@@ -497,11 +476,10 @@ proc run(opts: Table[string, string]) =
           for (h, p) in peerAddrs(opts):
             try:
               rs.plan(st, h & ":" & $p, getter(h, p), int64(now))
-              if eventsOn:
-                try:
-                  discard repairEvents(opts["data"], getter(h, p), int64(epochTime()), eventRetention)
-                except StepOutOfTime:
-                  discard         # the next pass goes on
+              try:
+                discard repairEvents(opts["data"], getter(h, p), int64(epochTime()), eventRetention)
+              except StepOutOfTime:
+                discard         # the next pass goes on
             except CatchableError as e:
               inc rs.errors
               everyoneAnswered = false
