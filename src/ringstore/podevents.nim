@@ -127,7 +127,10 @@ type WatchArgs* = object
 
 const
   WatchSeconds = 300      ## the server ends a watch after this; the thread watches again from the last version
-  ListPage = 20
+  ListPage = 2            ## pods in one page of the first list. A page is read whole and parsed into a JSON tree, and a
+                          ## real pod is large (managed fields, statuses), so the page size sets the peak of memory of the
+                          ## start: 20 pods gave a peak of 10.9 MiB, 5 gave 7.2, 2 gave 6.4, 1 gave 6.0 (the replica as a
+                          ## whole, against a cluster of 148 containers: docs/measurements/2026-12-14-admin-home.md)
   MaxJson = 4 shl 20
 
 proc bytesOf(line: openArray[char]): string =
