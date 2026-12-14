@@ -49,12 +49,12 @@ API on `--listen` (and the repair calls between replicas), and, only when
 Needs Helm 3.13 or newer (`--dry-run=server`), `kubectl`, `openssl`, and a
 cluster whose kubelets answer `/metrics/resource` (every current one does).
 
-> **Published: 0.3.1 (2026-12-14).** The chart `oci://ghcr.io/zystem/charts/ringstore`
-> and the image `ghcr.io/zystem/ringstore:0.3.1` are public and signed
+> **Published: 0.3.2 (2026-12-14).** The chart `oci://ghcr.io/zystem/charts/ringstore`
+> and the image `ghcr.io/zystem/ringstore:0.3.2` are public and signed
 > ([docs/verifying-releases.md](docs/verifying-releases.md)). The commands below
 > were run on 2026-12-11 on one 6-node cluster with the chart and image of
 > **0.1.0** (install with volumes and the metrics API, upgrade, uninstall; see
-> [docs/helm.md](docs/helm.md)). **Not run:** the same install with 0.3.1 (its
+> [docs/helm.md](docs/helm.md)). **Not run:** the same install with 0.3.2 (its
 > assets were verified on 2026-12-14, see
 > [docs/verifying-releases.md](docs/verifying-releases.md)); the chart of 0.2.1 with
 > cert-manager was run on 2026-12-14 ([docs/helm.md](docs/helm.md)), with the image of 0.2.0.
@@ -82,7 +82,7 @@ the newest chart.
 
 ```bash
 helm upgrade --install ringstore oci://ghcr.io/zystem/charts/ringstore \
-  --version 0.3.1 --namespace monitoring \
+  --version 0.3.2 --namespace monitoring \
   --set tls.existingSecret=ringstore-tls \
   --dry-run=server
 ```
@@ -93,7 +93,7 @@ the objects it would create (cut here to what matters). Look at:
 - **`ClusterRole`**: `get`, `list` on `nodes`, `get` on `nodes/proxy`, `list`
   on `pods`, and nothing else. The binding is to the service account of the
   release.
-- **`StatefulSet`**: `replicas: 3`; the image is `ghcr.io/zystem/ringstore:0.3.1`;
+- **`StatefulSet`**: `replicas: 3`; the image is `ghcr.io/zystem/ringstore:0.3.2`;
   the arguments hold `--peer-dns=ringstore.monitoring.svc.cluster.local:8443`,
   `--retention=2592000` and `--raw-retention=1209600`; the data is an
   `emptyDir` of 512Mi, which the other replicas refill (for a volume that
@@ -110,7 +110,7 @@ An error here names the value (the chart refuses a value it does not know).
 
 ```bash
 helm upgrade --install ringstore oci://ghcr.io/zystem/charts/ringstore \
-  --version 0.3.1 --namespace monitoring \
+  --version 0.3.2 --namespace monitoring \
   --set tls.existingSecret=ringstore-tls \
   --wait --timeout 5m
 ```
@@ -224,7 +224,7 @@ The list of all pages and their kinds is [docs/README.md](docs/README.md).
 
 ## Status
 
-Version 0.3.1 (2026-12-14; the first release was 0.1.0 on 2026-12-11). 0.1.0 ran on one 6-node Talos cluster (Kubernetes 1.36) with 3
+Version 0.3.2 (2026-12-14; the first release was 0.1.0 on 2026-12-11). 0.1.0 ran on one 6-node Talos cluster (Kubernetes 1.36) with 3
 replicas, `kubectl top` and one HPA through the real aggregator, and a rolling
 update with volumes. What was run and what was not is at the end of each page.
 
