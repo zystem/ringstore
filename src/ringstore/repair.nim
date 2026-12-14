@@ -249,6 +249,7 @@ type
     seen: Table[(string, int64, int), (uint64, uint64)]
     queue*: seq[Unit]
     passes*, unitsChecked*, unitsRepaired*, slotsFilled*, ownersAdded*, errors*: int
+    deferred*: int      ## calls that ended for lack of time in the step: not faults, the next step goes on
     seriesAdded*: int   ## series a repaired unit had none of before
 
 proc digestOrQuarantine(s: var Store, first: int64, slots: int): uint64 =
@@ -290,6 +291,15 @@ proc plan*(r: var RepairState, s: var Store, peer: string, get: Getter, nowSecon
     if r.queue.anyIt(it.peer == peer and it.first == first and it.slots == slots): continue
     r.queue.add (peer, first, slots, d)
   r.queue.sort(proc (a, b: Unit): int = cmp(b.first + b.slots, a.first + a.slots))
+
+proc planOrDefer*(r: var RepairState, s: var Store, peer: string, get: Getter, nowSeconds: int64): bool =
+  ## `plan`, but a step with no time left is not a fault: it is counted in `deferred` and the answer is
+  ## false (the peer's units were not read; the next pass asks again). Any other error is raised as in `plan`.
+  try:
+    r.plan(s, peer, get, nowSeconds)
+    result = true
+  except StepOutOfTime:
+    inc r.deferred
 
 proc work*(r: var RepairState, s: var Store, u: Unit, get: Getter, nowSeconds: int64) =
   ## Steps 2 and 3 for one queued unit; a sealed span is sealed again.

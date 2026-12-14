@@ -209,6 +209,7 @@ proc run(opts: Table[string, string]) =
     pc.tls = newTlsClient(readFile(opts["tls-ca"]), readFile(opts["tls-cert"]),
                           readFile(opts["tls-key"]))
   var repairDeadline = 0.0         # a peer request ends before this time
+  var repairTimeouts, repairReqMsMax = 0   # requests that ended at the deadline; the slowest request (since the last stats line)
   proc getter(host: string, port: int): Getter =
     result = proc (path: string, onLine: LineProc): int =
       pc.tls.close()               # the peer closes after each answer anyway
@@ -218,7 +219,17 @@ proc run(opts: Table[string, string]) =
       let left = repairDeadline - epochTime()
       if left < 0.5: raise newException(StepOutOfTime, "no time left in this step")
       pc.timeoutMs = int(left * 1000)
-      pc.get(path, "text/plain", onLine, maxLine = 256 * 1024)
+      let t0 = getMonoTime()
+      try:
+        result = pc.get(path, "text/plain", onLine, maxLine = 256 * 1024)
+      except CatchableError as e:
+        # a request that ended at the deadline of the step ran out of time (the peer was busy): not a fault
+        if epochTime() >= repairDeadline - 0.05:
+          inc repairTimeouts
+          raise newException(StepOutOfTime, "the request ended at the deadline of the step: " & e.msg)
+        raise
+      finally:
+        repairReqMsMax = max(repairReqMsMax, int((getMonoTime() - t0).inMilliseconds))
   signal(SIGTERM, onSignal)
   signal(SIGINT, onSignal)
   let started = epochTime()
@@ -450,6 +461,7 @@ proc run(opts: Table[string, string]) =
         " repair_units_checked=", rs.unitsChecked, " repair_units_repaired=", rs.unitsRepaired,
         " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
         " repair_owners_added=", rs.ownersAdded, " repair_errors=", rs.errors,
+        " repair_deferred=", rs.deferred, " repair_timeouts=", repairTimeouts, " repair_req_ms_max=", repairReqMsMax,
         " clock_err_ms=", int(clockErr * 1000), " clock_off_rounds=", clockOffRounds,
         " ready=", int(rd.state(epochTime())) == 0,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
@@ -462,6 +474,7 @@ proc run(opts: Table[string, string]) =
       cpuStart = cpu
       roundMsMax = 0
       flushMsMax = 0
+      repairReqMsMax = 0
     # sleep to the next step boundary; repair first when there is time
     let next = (float(int64(epochTime()) div step + 1) * float(step))
     if repairing and next - epochTime() > 3.0 and not stopRequested:
@@ -475,11 +488,13 @@ proc run(opts: Table[string, string]) =
         try:
           for (h, p) in peerAddrs(opts):
             try:
-              rs.plan(st, h & ":" & $p, getter(h, p), int64(now))
-              try:
-                discard repairEvents(opts["data"], getter(h, p), int64(epochTime()), eventRetention)
-              except StepOutOfTime:
-                discard         # the next pass goes on
+              if rs.planOrDefer(st, h & ":" & $p, getter(h, p), int64(now)):
+                try:
+                  discard repairEvents(opts["data"], getter(h, p), int64(epochTime()), eventRetention)
+                except StepOutOfTime:
+                  inc rs.deferred       # the next pass goes on
+              else:
+                everyoneAnswered = false    # the peer's units were not read: not caught up, but no fault
             except CatchableError as e:
               inc rs.errors
               everyoneAnswered = false
@@ -498,6 +513,7 @@ proc run(opts: Table[string, string]) =
           rs.work(st, u, getter(h, p), int64(epochTime()))
         except StepOutOfTime:
           rs.queue.insert(u, 0)      # goes on in the next step, its span stays unsealed
+          inc rs.deferred
           break
         except CatchableError as e:
           inc rs.errors

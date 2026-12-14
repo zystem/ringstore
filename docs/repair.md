@@ -91,7 +91,15 @@ but every pass then computes digests by merging files, which costs more CPU.
 
 Counters in the stats line: `repair_passes`, `repair_queue`,
 `repair_units_checked`, `repair_units_repaired`, `repair_slots_filled`,
-`repair_series_added`, `repair_owners_added`, `repair_errors`.
+`repair_series_added`, `repair_owners_added`, `repair_errors`, `repair_deferred`,
+`repair_timeouts`, `repair_req_ms_max`. `repair_errors` counts faults only. A call that
+ended because the step had no time left (the step ends 1 s before the next one) is not a
+fault: it is counted in `repair_deferred` and is not logged, and the pass goes on in the
+next step. A request to a peer that was cut off by that deadline (usually a peer that was
+busy with another replica) is counted in `repair_timeouts` as well as in `repair_deferred`.
+`repair_req_ms_max` is the longest request to a peer since the previous stats line, in ms.
+Before these counters (up to 0.3.0) such a call was counted in `repair_errors` and logged as
+`repair: ...: no time left in this step`.
 `repair_series_added` counts, per repaired unit, the series that unit had
 none of before; one series missing from 12 units counts 12.
 

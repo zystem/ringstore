@@ -4,6 +4,8 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Changed** the repair: a call that ends because the step has no time left, or a request to a peer that is cut off by the deadline of the step, is no longer counted in `repair_errors` and is no longer logged as `repair: ...: no time left in this step` or `BearSSL error 31`; it is counted in the new `repair_deferred` (and `repair_timeouts` for the cut-off requests), and the pass goes on in the next step. New stats field `repair_req_ms_max`, the longest request to a peer. Before, such calls filled the log and made `repair_errors` grow without any fault ([docs/repair.md](docs/repair.md)).
+
 - **Changed** the first list of the pods (the events log) is read in pages of 2 pods instead of 20, which lowers the memory peak of a replica at the start by about 4.5 MiB (10.9 to 6.4 MiB against a cluster of 148 containers, run from one machine: [docs/measurements/2026-12-14-pod-list-memory.md](docs/measurements/2026-12-14-pod-list-memory.md)). The cost is more requests at the start and after an expired watch.
 
 ## 0.3.0 - 2026-12-14

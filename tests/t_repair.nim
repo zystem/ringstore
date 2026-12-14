@@ -263,6 +263,26 @@ suite "repair, direct":
     for p in [pods[0], pods[399], pods[400], pods[429]]:
       check history(dirA, key(p), fromS = span0 * 10, toS = (span1 - 1) * 10).len == 720
 
+  test "a step with no time left is deferred, not a fault; another error is still one":
+    removeDir(dirA); removeDir(dirB)
+    let pods = @["p1", "p2"]
+    fill(dirA, pods, proc (pod: string, o: int64): bool = o < 100, 0.0, owned = false)
+    fill(dirB, pods, proc (pod: string, o: int64): bool = true, 1000.0, owned = false)
+    var st = newStore(dirA, ws, levels)
+    var r: RepairState
+    let outOfTime: Getter = proc (path: string, onLine: LineProc): int =
+      raise newException(StepOutOfTime, "no time left in this step")
+    check not r.planOrDefer(st, "peer", outOfTime, nowS)
+    check r.deferred == 1 and r.errors == 0 and r.queue.len == 0
+    check r.planOrDefer(st, "peer", direct(dirB), nowS)       # the next pass reads the units
+    check r.deferred == 1 and r.queue.len > 0
+    let broken: Getter = proc (path: string, onLine: LineProc): int =
+      raise newException(RepairError, "the peer answered nonsense")
+    expect RepairError:
+      discard r.planOrDefer(st, "peer", broken, nowS)
+    check r.deferred == 1                                       # a real fault is not a deferral
+    st.close()
+
   test "a fetch reads only the series asked for":
     setupPair()
     var all: seq[string]
