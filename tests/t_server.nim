@@ -21,6 +21,10 @@ makeCa(pki, "ca")
 makeCa(pki, "otherca")
 makeCert(pki, "ca", "node", "ringstore-test")
 makeCert(pki, "otherca", "stranger", "ringstore-test")
+# a certificate from an intermediate CA: the chain file is the certificate, then the intermediate (as cert-manager writes tls.crt)
+makeIntermediate(pki, "ca", "inter")
+makeCert(pki, "inter", "chained", "ringstore-test")
+writeFile(pki / "chained-chain.pem", readFile(pki / "chained.pem") & readFile(pki / "inter.pem"))
 
 removeDir(dataDir)
 const step = 10
@@ -42,8 +46,17 @@ createThread(th, serve, ServerArgs(dir: dataDir, caPem: pem("ca.pem"),
 while boundPort.load == 0: sleep(10)
 let port = boundPort.load
 
-proc client(caFile, cert, key: string, name = "ringstore-test"): HttpClient =
-  result = HttpClient(host: "127.0.0.1", port: port, serverName: name)
+# a second server whose certificate comes from the intermediate CA and that sends the whole chain
+boundPort.store(0)
+var th2: Thread[ServerArgs]
+createThread(th2, serve, ServerArgs(dir: dataDir, caPem: pem("ca.pem"),
+                                    certPem: pem("chained-chain.pem"), keyPem: pem("chained.key"),
+                                    port: 0))
+while boundPort.load == 0: sleep(10)
+let portChained = boundPort.load
+
+proc client(caFile, cert, key: string, name = "ringstore-test", at = 0): HttpClient =
+  result = HttpClient(host: "127.0.0.1", port: (if at == 0: port else: at), serverName: name)
   result.tls = newTlsClient(pem(caFile), (if cert.len > 0: pem(cert) else: ""),
                             (if key.len > 0: pem(key) else: ""))
 
@@ -91,6 +104,24 @@ suite "server":
       discard c.fetch("/healthz")
     sleep(50)
     check refused.load == before + 1
+
+  test "a client whose certificate comes from an intermediate CA is accepted when it sends the chain":
+    var c = client("ca.pem", "chained-chain.pem", "chained.key")
+    check c.fetch("/healthz") == (200, @["ok"])
+
+  test "a client that sends only the certificate of an intermediate CA is refused":
+    let before = refused.load
+    var c = client("ca.pem", "chained.pem", "chained.key")
+    expect HttpError:
+      discard c.fetch("/healthz")
+    sleep(50)
+    check refused.load == before + 1
+
+  test "a server whose certificate comes from an intermediate CA is trusted when it sends the chain":
+    var c = client("ca.pem", "chained-chain.pem", "chained.key", at = portChained)
+    check c.fetch("/healthz") == (200, @["ok"])
+    var c2 = client("ca.pem", "node.pem", "node.key", at = portChained)
+    check c2.fetch("/healthz") == (200, @["ok"])
 
   test "the client refuses a server name the certificate does not carry":
     var c = client("ca.pem", "node.pem", "node.key", name = "someone-else")

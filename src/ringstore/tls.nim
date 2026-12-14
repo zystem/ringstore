@@ -17,6 +17,7 @@ proc rs_tls_error(t: RsTls): cstring
 proc rs_tls_set_ca(t: RsTls; der: ptr byte; len: csize_t): cint
 proc rs_tls_set_identity(t: RsTls; cert: ptr byte; certLen: csize_t;
                          key: ptr byte; keyLen: csize_t): cint
+proc rs_tls_add_chain(t: RsTls; cert: ptr byte; certLen: csize_t): cint
 proc rs_tls_start(t: RsTls; fd: cint; serverName: cstring): cint
 proc rs_tls_accept(t: RsTls; fd: cint): cint
 proc rs_tls_peer_verified(t: RsTls): cint
@@ -51,6 +52,21 @@ proc pemToDer*(pem: string, label: string): string =
       b64.add l
   raise newException(TlsError, "no PEM block with label " & label)
 
+proc pemBlocks*(pem: string, label: string): seq[string] =
+  ## Every PEM block whose label contains `label`, decoded, in file order.
+  var inside = false
+  var b64 = ""
+  for line in pem.splitLines:
+    let l = line.strip
+    if l.startsWith("-----BEGIN ") and label in l:
+      inside = true
+      b64 = ""
+    elif inside and l.startsWith("-----END "):
+      result.add decode(b64)
+      inside = false
+    elif inside:
+      b64.add l
+
 proc fixedBytes*(): int = int(rs_tls_size())
   ## Bytes held by the TLS state (allocated once).
 
@@ -61,11 +77,17 @@ proc newTlsClient*(caPem, certPem, keyPem: string): TlsClient =
   if rs_tls_set_ca(result.raw, cast[ptr byte](ca[0].unsafeAddr), csize_t(ca.len)) != 0:
     raise newException(TlsError, $rs_tls_error(result.raw))
   if certPem.len > 0:
-    let cert = pemToDer(certPem, "CERTIFICATE")
+    ## The first certificate is ours; the ones after it (an intermediate CA, as a Secret of cert-manager
+    ## has them) are sent with it, so that the other side can build the chain to its trust anchor.
+    let certs = pemBlocks(certPem, "CERTIFICATE")
+    if certs.len == 0: raise newException(TlsError, "no PEM block with label CERTIFICATE")
     let key = pemToDer(keyPem, "PRIVATE KEY")
-    if rs_tls_set_identity(result.raw, cast[ptr byte](cert[0].unsafeAddr), csize_t(cert.len),
+    if rs_tls_set_identity(result.raw, cast[ptr byte](certs[0][0].unsafeAddr), csize_t(certs[0].len),
                            cast[ptr byte](key[0].unsafeAddr), csize_t(key.len)) != 0:
       raise newException(TlsError, $rs_tls_error(result.raw))
+    for i in 1 ..< certs.len:
+      if rs_tls_add_chain(result.raw, cast[ptr byte](certs[i][0].unsafeAddr), csize_t(certs[i].len)) != 0:
+        raise newException(TlsError, $rs_tls_error(result.raw))
 
 proc close*(c: var TlsClient) =
   if c.open:
