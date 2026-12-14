@@ -236,6 +236,17 @@
       },
       "additionalProperties": false
     },
+    "readinessProbe": {
+      "type": "object",
+      "properties": {
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        }
+      },
+      "additionalProperties": false
+    },
     "resources": {
       "type": "object"
     },

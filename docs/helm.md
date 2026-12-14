@@ -119,6 +119,7 @@ out of range. A change of `config.*`, `api.*`, `extraArgs`, `image` or
 | `persistence.enabled` | `false` | a volume per replica; off = `emptyDir` |
 | `persistence.size`, `.storageClass`, `.accessModes` | `1536Mi` (1.5 GiB), cluster default, `[ReadWriteOnce]` | |
 | `persistence.emptyDirSizeLimit` | `512Mi` | when `persistence.enabled` is off |
+| `readinessProbe.timeoutSeconds` | `5` | how long the kubelet waits for `ringstore ready` ([readiness.md](readiness.md)); the Kubernetes default is 1 s, which is too short when the port is busy with a peer's repair request |
 | `resources` | request 10m, 16Mi; limit 64Mi memory | the measured peak is 4 to 12 MiB ([deploy.md](deploy.md)) |
 | `serviceAccount.create`, `.name`, `.annotations` | `true`, generated, none | |
 | `rbac.create` | `true` | a ClusterRole (`nodes`, `nodes/proxy`, `pods`: read only) named with the release and the namespace |

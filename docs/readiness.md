@@ -76,7 +76,12 @@ readinessProbe:
     command: ["ringstore", "ready", "--port=8443",
               "--tls-ca=/tls/ca.pem", "--tls-cert=/tls/tls.crt", "--tls-key=/tls/tls.key"]
   periodSeconds: 10
+  timeoutSeconds: 5
 ```
+
+`timeoutSeconds` must be more than the 1 s default: the port of the replicas serves one connection at a
+time, so `/readyz` can wait behind a request of a peer's repair (up to about 5 s on a development cluster on
+2026-12-14, `repair_req_ms_max`). With 1 s, probes of all three replicas timed out within an hour there.
 
 Not run: this manifest was not applied to a cluster.
 

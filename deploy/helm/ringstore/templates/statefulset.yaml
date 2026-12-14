@@ -116,6 +116,7 @@ spec:
               command: ["/ringstore", "ready", "--port=8443",
                         "--tls-ca=/tls/ca.pem", "--tls-cert=/tls/tls.crt", "--tls-key=/tls/tls.key"]
             periodSeconds: 10
+            timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds | int64 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:
