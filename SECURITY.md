@@ -17,7 +17,7 @@ ringstore holds the CPU and memory use of a cluster, reads the kubelets through 
 
 ## What is supported
 
-See [docs/supported-versions.md](docs/supported-versions.md). In short: the latest release and the head of `main`; a fix is made there. The latest release is 0.2.1 (2026-12-14).
+See [docs/supported-versions.md](docs/supported-versions.md). In short: the latest release and the head of `main`; a fix is made there. The latest release is 0.3.0 (2026-12-14).
 
 ## What helps a reviewer
 
