@@ -53,7 +53,8 @@
 ## have the same digest whatever their values.
 
 import std/[algorithm, math, os, posix, sets, strutils, tables, times]
-import codec, owners
+import codec, owners, peak
+export peak
 
 const
   WinMagic = "RSWIN002"
@@ -88,6 +89,7 @@ type
     late*, added*, dropped*, flushes*, sealedSpans*, writeErrors*,
       deletedSegments*, corruptFiles*, verifiedFiles*: int
     bytesWritten*, bytesVerified*: int64
+    meter*: PeakMeter           ## the peak of memory by phase (peak.nim)
   CorruptFile* = object of IOError
     ## A file that is not what it says: bad structure or checksum.
     file*: string
@@ -195,6 +197,11 @@ proc keyHash*(key: string): uint64 =
   ## FNV-1a 64 of the key: names a series in files and across replicas.
   result = 0xcbf29ce484222325'u64
   for c in key: result = (result xor uint64(ord(c))) * 0x100000001b3'u64
+
+proc keyHashBytes(key: openArray[byte]): uint64 =
+  ## The same hash of key bytes that are not a string.
+  result = 0xcbf29ce484222325'u64
+  for c in key: result = (result xor uint64(c)) * 0x100000001b3'u64
 
 proc mix64(x: uint64): uint64 =
   var z = x + 0x9e3779b97f4a7c15'u64
@@ -318,7 +325,7 @@ type KeyReader = object       ## reads keys of a file near one another
 
 proc fillAt(t: TableFile, r: var KeyReader, at: int64, need: int) =
   let keysEnd = t.keysOff + t.keysLen
-  let n = int(min(int64(max(need, 4096)), keysEnd - at))
+  let n = int(min(int64(max(need, 1024)), keysEnd - at))
   if n < need: raise corrupt(t.path, "key outside the key section")
   r.buf.setLen n
   if not preadAll(t.fd, r.buf, at): raise newException(IOError, "cannot read keys of " & t.path)
@@ -447,14 +454,25 @@ proc verifyTable*(path: string, why: var string, bytes: var int64): Verdict =
     if idx.len > 0 and not preadAll(t.fd, idx, t.indexOff):
       raise newException(IOError, "cannot read the index of " & path)
     if crc32c(idx) != t.indexCrc: raise corrupt(path, "bad index checksum")
-    let keys = t.readKeys()
+    # the keys are read as bytes and hashed in place: a list of strings of
+    # every key would cost as much memory as the keys again
+    var kbuf = newSeq[byte](t.keysLen)
+    if t.keysLen > 0 and not preadAll(t.fd, kbuf, t.keysOff):
+      raise newException(IOError, "cannot read keys of " & path)
+    if crc32c(kbuf) != t.keysCrc: raise corrupt(path, "bad key checksum")
+    var kp = 0
     var payload: seq[byte]
     for i in 0 ..< t.count:
       let e = parseIdx(idx, i * IdxLen)
       if i > 0 and e.hash <= parseIdx(idx, (i - 1) * IdxLen).hash:
         raise corrupt(path, "index not sorted")
-      if keyHash(keys[i]) != e.hash: raise corrupt(path, "key does not match its hash")
+      if kp + 2 > kbuf.len: raise corrupt(path, "short key")
+      let n = int(getU(kbuf, kp, 2))
+      if kp + 2 + n > kbuf.len: raise corrupt(path, "short key")
+      if keyHashBytes(kbuf.toOpenArray(kp + 2, kp + 1 + n)) != e.hash: raise corrupt(path, "key does not match its hash")
+      kp += 2 + n
       t.readPayload(e, payload)
+    if kp != kbuf.len: raise corrupt(path, "key count")
     var ot: OwnerTable
     t.readOwners(ot)
     vOk
@@ -468,8 +486,14 @@ proc verifyTable*(path: string, why: var string, bytes: var int64): Verdict =
 # ---------------------------------------------------------------- writing files
 
 type TableWriter = object
-  w: FileWriter
-  index, keys, owners: seq[byte]
+  ## Entries go to the file as they come. The index and the keys follow the
+  ## entries, but they are written first to two side files (`<tmp>.i` and
+  ## `<tmp>.k`) and copied in at the end, so the memory of a writer does not
+  ## grow with the number of series.
+  w, iw, kw: FileWriter
+  owners: seq[byte]
+  indexCrc, keysCrc: uint32
+  keysLen: int
   count: int
   tmp, final, magic: string
   first: int64
@@ -477,10 +501,32 @@ type TableWriter = object
   digest: uint64
   last: uint64
 
+proc closeSide(w: var FileWriter): bool =
+  ## Writes what is buffered and closes (the side files are not synced: they are
+  ## copied into the table, and that is synced).
+  if w.fd < 0: return false
+  if w.buf.len > 0 and not writeAllFd(w.fd, w.buf): w.ok = false
+  w.buf.setLen 0
+  discard posix.close(w.fd)
+  w.fd = -1
+  w.ok
+
+proc abort(t: var TableWriter) =
+  ## Closes and removes the file and its side files.
+  for w in [addr t.w, addr t.iw, addr t.kw]:
+    if w[].fd >= 0:
+      discard posix.close(w[].fd)
+      w[].fd = -1
+  removeFile(t.tmp)
+  removeFile(t.tmp & ".i")
+  removeFile(t.tmp & ".k")
+
 proc beginTable(final, magic: string, first: int64, step, slots: int): TableWriter =
   result = TableWriter(final: final, tmp: final & ".tmp", magic: magic, first: first,
                        step: step, slots: slots)
   result.w = openWriter(result.tmp)
+  result.iw = openWriter(result.tmp & ".i")
+  result.kw = openWriter(result.tmp & ".k")
   if result.w.ok: result.w.add header(magic, first, step, slots, 0)
 
 proc addEntry(t: var TableWriter, kh: uint64, key: string, payload: openArray[byte]) =
@@ -488,13 +534,20 @@ proc addEntry(t: var TableWriter, kh: uint64, key: string, payload: openArray[by
   doAssert t.count == 0 or kh > t.last, "entries out of order"
   doAssert key.len <= 0xffff
   t.last = kh
-  t.index.putU(kh, 8)
-  t.index.putU(uint64(t.w.pos), 4)
-  t.index.putU(uint64(payload.len), 4)
-  t.index.putU(uint64(crc32c(payload)), 4)
-  t.index.putU(uint64(t.keys.len), 4)
-  t.keys.putU(uint64(key.len), 2)
-  for c in key: t.keys.add byte(c)
+  var ie: seq[byte]
+  ie.putU(kh, 8)
+  ie.putU(uint64(t.w.pos), 4)
+  ie.putU(uint64(payload.len), 4)
+  ie.putU(uint64(crc32c(payload)), 4)
+  ie.putU(uint64(t.keysLen), 4)
+  var ke: seq[byte]
+  ke.putU(uint64(key.len), 2)
+  for c in key: ke.add byte(c)
+  t.indexCrc = crc32c(ie, t.indexCrc)
+  t.keysCrc = crc32c(ke, t.keysCrc)
+  t.iw.add ie
+  t.kw.add ke
+  t.keysLen += ke.len
   t.w.add payload
   inc t.count
 
@@ -503,27 +556,50 @@ proc setOwners(t: var TableWriter, ot: OwnerTable) =
   t.owners = encodeOwners(ot)
   t.digest += ownersDigest(ot)
 
+proc copyIn(t: var TableWriter, path: string) =
+  ## Appends a side file to the table, in pieces.
+  let fd = posix.open(path.cstring, O_RDONLY)
+  if fd < 0:
+    t.w.ok = false
+    return
+  var st: Stat
+  if fstat(fd, st) != 0: t.w.ok = false
+  var buf = newSeq[byte](16384)
+  var off = 0'i64
+  let size = if t.w.ok: int64(st.st_size) else: 0'i64
+  while off < size:
+    let n = int(min(int64(buf.len), size - off))
+    if not preadAll(fd, buf.toOpenArray(0, n - 1), off):
+      t.w.ok = false
+      break
+    t.w.add buf.toOpenArray(0, n - 1)
+    off += n
+  discard posix.close(fd)
+
 proc endTable(t: var TableWriter, tag: string, written: var int64): bool =
+  if not t.iw.closeSide(): t.w.ok = false
+  if not t.kw.closeSide(): t.w.ok = false
   if not t.w.ok:
-    discard t.w.finish()
-    removeFile(t.tmp)
+    t.abort()
     return false
   if t.digest == 0: t.digest = 1            # 0 means "nothing there"
   let indexOff = t.w.pos
-  t.w.add t.index
+  t.copyIn(t.tmp & ".i")
   let keysOff = t.w.pos
-  t.w.add t.keys
+  t.copyIn(t.tmp & ".k")
   let ownersOff = t.w.pos
   t.w.add t.owners
+  removeFile(t.tmp & ".i")
+  removeFile(t.tmp & ".k")
   var ftr: seq[byte]
   ftr.putU(uint64(indexOff), 8)
   ftr.putU(uint64(t.count), 4)
   ftr.putU(uint64(keysOff), 8)
-  ftr.putU(uint64(t.keys.len), 4)
+  ftr.putU(uint64(t.keysLen), 4)
   ftr.putU(uint64(ownersOff), 8)
   ftr.putU(uint64(t.owners.len), 4)
-  ftr.putU(uint64(crc32c(t.index)), 4)
-  ftr.putU(uint64(crc32c(t.keys)), 4)
+  ftr.putU(uint64(t.indexCrc), 4)
+  ftr.putU(uint64(t.keysCrc), 4)
   ftr.putU(uint64(crc32c(t.owners)), 4)
   let hdr = header(t.magic, t.first, t.step, t.slots, t.digest)
   ftr.putU(uint64(crc32c(ftr, crc32c(hdr))), 4)
@@ -606,7 +682,13 @@ proc newStore*(dir: string, windowSlots: int, levels: seq[LevelSpec]): Store =
       "which this version does not read: move it away and start empty; " &
       "replica repair fills it from a peer")
   createDir(dir)
-  for i in 0 ..< levels.len: createDir(levelDir(dir, i))
+  for i in 0 ..< levels.len:
+    createDir(levelDir(dir, i))
+    # what a crash left of a file in the making (the program is the only writer here)
+    for kind, path in walkDir(levelDir(dir, i)):
+      if kind == pcFile and (path.endsWith(".tmp") or path.endsWith(".tmp.i") or
+                             path.endsWith(".tmp.k")):
+        removeFile(path)
   Store(dir: dir, windowSlots: windowSlots, levels: levels)
 
 proc step*(s: Store): int = s.levels[0].step
@@ -852,11 +934,8 @@ proc sealSpan(s: var Store, li: int, span: int64, windows: seq[string]): bool =
   except IOError, ValueError:
     # checked a moment ago, so a read that fails now is not a fault of the file
     inc s.writeErrors
-    discard seg.w.finish()
-    removeFile(seg.tmp)
-    if next:
-      discard nxt.w.finish()
-      removeFile(nxt.tmp)
+    seg.abort()
+    if next: nxt.abort()
     return false
   seg.setOwners(ot)
   if next: nxt.setOwners(ot)
@@ -920,7 +999,8 @@ proc flush*(s: var Store) =
   ## Writes the head window, starts the next one, seals finished spans and
   ## checks some files.
   if s.window == 0: return
-  if not s.writeWindow(): inc s.writeErrors
+  s.meter.measure(phWindow):
+    if not s.writeWindow(): inc s.writeErrors
   s.ids.clear()
   s.byHash.clear()
   s.keys.setLen 0
@@ -929,8 +1009,10 @@ proc flush*(s: var Store) =
   s.headMask.setLen 0
   s.window += s.windowSlots
   inc s.flushes
-  s.maintain(s.window * s.step)
-  s.scrub()
+  s.meter.measure(phSeal):
+    s.maintain(s.window * s.step)
+  s.meter.measure(phScrub):
+    s.scrub()
 
 proc advanceTo*(s: var Store, slot: int64) =
   ## Flushes the head window when `slot` is past it and moves the head to the

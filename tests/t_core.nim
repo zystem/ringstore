@@ -1,7 +1,7 @@
 ## Unit tests for the codec, the text parser and the slot store.
 ## Results: build/t_core.xml (JUnit) next to the console output.
 
-import std/[math, os, random, sequtils, streams, tables, unittest]
+import std/[math, os, random, sequtils, streams, strutils, tables, unittest]
 import ringstore/[codec, prom, store]
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_core.xml", fmWrite))
@@ -392,5 +392,27 @@ suite "checksums":
     check fileExists(paths[1] & ".bad")
     check history(dir, "a").len == 12                    # windows 1 and 3
     st.close()
+
+  test "the index and keys of a file in the making go through side files that are gone at the end":
+    var st = newStore(dir, 6, levels)
+    for slot in base ..< base + 18:
+      for k in 0 ..< 50: st.add("series-" & $k, slot, float64(slot - base + k))
+      if (slot + 1) mod 6 == 0: st.flush()
+    st.maintain((base + 720) * 10)                       # the span is sealed
+    check st.sealedSpans == 1
+    for li in 0 .. 1:
+      for kind, path in walkDir(levelDir(dir, li)):
+        check not (path.endsWith(".tmp") or path.endsWith(".tmp.i") or path.endsWith(".tmp.k"))
+    check seriesKeys(dir, 0).len == 50
+    check history(dir, "series-7").len == 18
+    st.close()
+    # what a crash left is removed when the store opens
+    for ext in [".tmp", ".tmp.i", ".tmp.k"]:
+      writeFile(levelDir(dir, 0) / ("w-1-x.rw" & ext), "half")
+    var st2 = newStore(dir, 6, levels)
+    for ext in [".tmp", ".tmp.i", ".tmp.k"]:
+      check not fileExists(levelDir(dir, 0) / ("w-1-x.rw" & ext))
+    check seriesKeys(dir, 0).len == 50                   # the good files stay
+    st2.close()
 
 junit.close()
