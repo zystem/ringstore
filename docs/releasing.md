@@ -79,6 +79,8 @@ image. The packages were public at once (the chart pulled with no login). The
 checks of [verifying-releases.md](verifying-releases.md) were then run on the
 assets; the result is in that page. `tools/release.py --no-push` had been run
 before on a developer machine.
+**2026-12-14, the release 0.2.1** (tag `v0.2.1` on `f5c3c43`, signed with the same key): the workflow ran once and succeeded, 9 assets; [verifying-releases.md](verifying-releases.md) was run on them. The tag is on the merge of the release PR, not on the head of `main` (a later change, the removal of the switches `--signals` and `--events`, is not in it).
+
 **2026-12-13, the release 0.2.0** (tag `v0.2.0` on `7c05f7e`, signed with the same key): the workflow ran once and succeeded, 9 assets; [verifying-releases.md](verifying-releases.md) was run on them.
 
 **2026-12-11, the release 0.1.1** (tag `v0.1.1` on `a4d27a4`, signed with the same key): the workflow ran once, 11 steps, all passed, 9 assets; [verifying-releases.md](verifying-releases.md) was run on the assets. **Not run:** a release with a different maintainer's key, the signing key of the second maintainer, a
