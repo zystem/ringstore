@@ -4,6 +4,10 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+## 0.3.3 - 2026-12-14
+
+No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.2 (unchanged). `tools/deps_check.py` was run on 2026-12-14: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0; the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-14. The program is the same as in 0.3.2; only the chart changes.
+
 - **Changed** the chart: the readiness probe has `timeoutSeconds: 5` (the new value `readinessProbe.timeoutSeconds`) instead of the Kubernetes default of 1 s. The probe is `ringstore ready`, and the port of a replica serves one connection at a time, so `/readyz` can wait behind a repair request of a peer (up to about 5 s); on a development cluster on 2026-12-14 the probes of all three replicas timed out within an hour and one replica left the endpoints for some seconds. The queue itself is not removed ([docs/readiness.md](docs/readiness.md)).
 
 ## 0.3.2 - 2026-12-14
