@@ -3,8 +3,10 @@
  *
  * Everything lives in one rs_tls object that is allocated once and reused for
  * every connection, so the memory of the TLS part is fixed: the record buffer,
- * the client or server context, the X.509 context, one trust anchor and one
- * certificate with its EC key (our identity, used in both roles). A server
+ * the client or server context, the X.509 context, one trust anchor and a
+ * certificate chain of at most RS_MAXCHAIN certificates (ours first, then the
+ * intermediate CAs) with the EC key of the first (our identity, used in both
+ * roles). A server
  * asks for a client certificate and refuses a client without one that chains
  * to the trust anchor (mutual TLS). DER input only; the Nim side turns PEM
  * into DER.
@@ -14,6 +16,9 @@
 #include <string.h>
 #include <sys/socket.h>
 #include "bearssl.h"
+
+/* Longest chain we send: our certificate and up to 3 intermediate CAs. */
+#define RS_MAXCHAIN 4
 
 #ifndef RS_BIDI
 #define RS_BIDI 1
@@ -35,7 +40,8 @@ typedef struct {
     br_x509_trust_anchor ta;
     br_name_element cn_elt;      /* the client certificate's common name */
     char cn[64];
-    br_x509_certificate chain;
+    br_x509_certificate chain[RS_MAXCHAIN];
+    int n_chain;
     br_ec_private_key key;
     int fd;
     int have_identity;
@@ -124,7 +130,9 @@ int rs_tls_set_ca(rs_tls *t, const unsigned char *der, size_t len) {
     return 0;
 }
 
-/* Client certificate (DER) and its EC private key (DER, SEC1 or PKCS#8). */
+/* Our certificate (DER) and its EC private key (DER, SEC1 or PKCS#8). The
+ * certificate is the first of the chain that is sent; rs_tls_add_chain adds the
+ * intermediate CAs after it. */
 int rs_tls_set_identity(rs_tls *t, const unsigned char *cert, size_t certLen,
                         const unsigned char *key, size_t keyLen) {
     br_skey_decoder_context kc;
@@ -142,9 +150,29 @@ int rs_tls_set_identity(rs_tls *t, const unsigned char *cert, size_t certLen,
     t->key.curve = ek->curve;
     t->key.x = dup_bytes(ek->x, ek->xlen);
     t->key.xlen = ek->xlen;
-    t->chain.data = dup_bytes(cert, certLen);
-    t->chain.data_len = certLen;
+    t->chain[0].data = dup_bytes(cert, certLen);
+    t->chain[0].data_len = certLen;
+    t->n_chain = 1;
     t->have_identity = 1;
+    return 0;
+}
+
+/* One more certificate (DER) for the chain that is sent, after the ones
+ * already there: an intermediate CA, the one that signed the previous one. The
+ * trust anchor (rs_tls_set_ca) is the CA that signed the last of them, or the
+ * root. 0 on success. */
+int rs_tls_add_chain(rs_tls *t, const unsigned char *cert, size_t certLen) {
+    if (!t->have_identity) {
+        strcpy(t->err, "chain certificate before the identity");
+        return -1;
+    }
+    if (t->n_chain >= RS_MAXCHAIN) {
+        strcpy(t->err, "certificate chain is longer than 4 certificates");
+        return -1;
+    }
+    t->chain[t->n_chain].data = dup_bytes(cert, certLen);
+    t->chain[t->n_chain].data_len = certLen;
+    t->n_chain++;
     return 0;
 }
 
@@ -179,7 +207,7 @@ int rs_tls_start(rs_tls *t, int fd, const char *serverName) {
     br_ssl_engine_set_versions(t->eng, BR_TLS12, BR_TLS13);
     br_ssl_engine_set_buffer(t->eng, t->iobuf, sizeof t->iobuf, RS_BIDI);
     if (t->have_identity) {
-        br_ssl_client_set_single_ec(&t->u.cc, &t->chain, 1, &t->key,
+        br_ssl_client_set_single_ec(&t->u.cc, t->chain, t->n_chain, &t->key,
                                     BR_KEYTYPE_SIGN, BR_KEYTYPE_EC,
                                     br_ec_get_default(),
                                     br_ecdsa_sign_asn1_get_default());
@@ -203,7 +231,7 @@ int rs_tls_accept(rs_tls *t, int fd) {
     t->fd = fd;
     t->err[0] = 0;
     t->eng = &t->u.sc.eng;
-    br_ssl_server_init_full_ec(&t->u.sc, &t->chain, 1, BR_KEYTYPE_EC, &t->key);
+    br_ssl_server_init_full_ec(&t->u.sc, t->chain, t->n_chain, BR_KEYTYPE_EC, &t->key);
     br_ssl_engine_set_suites(t->eng, suites, sizeof suites / sizeof suites[0]);
     br_ssl_engine_set_versions(t->eng, BR_TLS12, BR_TLS13);
     br_ssl_engine_set_buffer(t->eng, t->iobuf, sizeof t->iobuf, RS_BIDI);
@@ -283,6 +311,6 @@ void rs_tls_free(rs_tls *t) {
         free((void *)t->ta.pkey.key.rsa.e);
     }
     free(t->key.x);
-    free(t->chain.data);
+    for (int i = 0; i < t->n_chain; i++) free(t->chain[i].data);
     free(t);
 }

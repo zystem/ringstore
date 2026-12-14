@@ -39,6 +39,11 @@ checkout with `--set image.repository=YOUR/REGISTRY/ringstore`.
    issuer) in the next step: the chart makes the `Certificate` (the name `ringstore`,
    server and client use, an ECDSA P-256 key, 1 year, renewed 30 days before the end)
    and mounts its Secret, mapping the key `ca.crt` of cert-manager to the file `ca.pem`.
+   **An issuer that is an intermediate CA works:** a replica sends every certificate of
+   `tls.crt` (its own first, then the intermediate CAs; at most 4), and trusts the first
+   certificate of `ca.pem` (the root, or the intermediate itself). Before this change only
+   the first certificate was sent, so the other side could not build the chain to a root
+   and refused it (`BearSSL error 62`, `X509_NOT_TRUSTED`).
    **A renewed certificate is read when a replica starts**, so after a renewal restart
    the replicas (`kubectl rollout restart statefulset/ringstore`), or set
    `statefulSetAnnotations` for a tool that does it, such as Reloader

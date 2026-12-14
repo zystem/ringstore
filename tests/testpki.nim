@@ -18,6 +18,14 @@ proc makeCa*(dir, name: string) =
   openssl(dir, "req", "-x509", "-new", "-key", name & ".key", "-subj", "/CN=" & name,
           "-days", "2", "-out", name & ".pem")
 
+proc makeIntermediate*(dir, ca, name: string) =
+  ## An EC P-256 intermediate CA signed by CA `ca`: <name>.key, <name>.pem (CA:TRUE).
+  openssl(dir, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", name & ".key")
+  openssl(dir, "req", "-new", "-key", name & ".key", "-subj", "/CN=" & name, "-out", name & ".csr")
+  writeFile(dir / name & ".ext", "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n")
+  openssl(dir, "x509", "-req", "-in", name & ".csr", "-CA", ca & ".pem", "-CAkey", ca & ".key",
+          "-CAcreateserial", "-days", "2", "-extfile", name & ".ext", "-out", name & ".pem")
+
 proc makeCert*(dir, ca, name, san: string) =
   ## A certificate for server and client use with DNS name `san`, from CA `ca`.
   openssl(dir, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", name & ".key")
