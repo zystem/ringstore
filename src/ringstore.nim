@@ -59,17 +59,11 @@
 ## are repaired, the newest first, while more than 3 s are left in the step.
 
 import std/[atomics, json, monotimes, nativesockets, net, os, sequtils, parseopt, posix, strutils, tables, times, uri]
-import ringstore/[clock, events, http, owners, podevents, prom, rate, ready, repair, server, snapshot, store, tls, codec]
+import ringstore/[clock, events, http, owners, peak, podevents, prom, rate, ready, repair, server, snapshot, store, tls, codec]
 
 var stopRequested {.global.} = false
 
 proc onSignal(sig: cint) {.noconv.} = stopRequested = true
-
-proc statusValue(field: string): int =
-  ## kB value of a field in /proc/self/status (VmRSS, VmHWM, ...).
-  for line in lines("/proc/self/status"):
-    if line.startsWith(field & ":"):
-      return parseInt(line.split(':')[1].strip.split(' ')[0])
 
 proc cpuMs(): int64 =
   var ru: Rusage
@@ -413,25 +407,26 @@ proc run(opts: Table[string, string]) =
           flushedSince = true
           flushMsMax = max(flushMsMax, int((getMonoTime() - t1).inMilliseconds))
       var answered = 0
-      for n in nodes:
-        node = n
-        let status = c.get("/api/v1/nodes/" & n & "/proxy/metrics/resource",
-                           "text/plain", onLine)
-        if status != 200: inc errors else: inc answered
-        perRate.clear()
-        fsAcc.clear()
-        thrRate.clear()
-        try:       # a node without cadvisor must not cost the round its resource series
-          if c.get("/api/v1/nodes/" & n & "/proxy/metrics/cadvisor", "text/plain", onCadLine) != 200:
+      st.meter.measure(phRound):
+        for n in nodes:
+          node = n
+          let status = c.get("/api/v1/nodes/" & n & "/proxy/metrics/resource",
+                             "text/plain", onLine)
+          if status != 200: inc errors else: inc answered
+          perRate.clear()
+          fsAcc.clear()
+          thrRate.clear()
+          try:       # a node without cadvisor must not cost the round its resource series
+            if c.get("/api/v1/nodes/" & n & "/proxy/metrics/cadvisor", "text/plain", onCadLine) != 200:
+              inc cadvisorErrors
+            elif storing:
+              for name, acc in fsAcc:
+                if not acc.bad:
+                  st.add(name, roundSlot, acc.sum)
+                  inc throttleRates
+          except CatchableError as e:
             inc cadvisorErrors
-          elif storing:
-            for name, acc in fsAcc:
-              if not acc.bad:
-                st.add(name, roundSlot, acc.sum)
-                inc throttleRates
-        except CatchableError as e:
-          inc cadvisorErrors
-          stderr.writeLine "cadvisor: ", n, ": ", e.msg
+            stderr.writeLine "cadvisor: ", n, ": ", e.msg
       if answered * 2 > nodes.len: rd.lastRoundOk = epochTime()   # a good round
       roundMsMax = max(roundMsMax, int((getMonoTime() - t0).inMilliseconds))
       inc rounds
@@ -447,7 +442,7 @@ proc run(opts: Table[string, string]) =
       let el = epochTime() - lastStats
       let cpu = cpuMs()
       stderr.writeLine "stats t=", int(epochTime() - started),
-        " rss_kib=", statusValue("VmRSS"), " hwm_kib=", statusValue("VmHWM"),
+        " rss_kib=", statusKib("VmRSS"), " hwm_kib=", st.meter.hwm,
         " cpu_m=", formatFloat(float(cpu - cpuStart) / el, ffDecimal, 1),
         " series=", st.seriesCount, " samples=", samples, " added=", st.added,
         " late=", st.late, " rounds=", rounds, " errors=", errors,
@@ -462,6 +457,9 @@ proc run(opts: Table[string, string]) =
         " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
         " repair_owners_added=", rs.ownersAdded, " repair_errors=", rs.errors,
         " repair_deferred=", rs.deferred, " repair_timeouts=", repairTimeouts, " repair_req_ms_max=", repairReqMsMax,
+        " peak_round_kib=", st.meter.rise(phRound), " peak_window_kib=", st.meter.rise(phWindow),
+        " peak_seal_kib=", st.meter.rise(phSeal), " peak_scrub_kib=", st.meter.rise(phScrub),
+        " peak_repair_plan_kib=", st.meter.rise(phRepairPlan), " peak_repair_work_kib=", st.meter.rise(phRepairWork),
         " clock_err_ms=", int(clockErr * 1000), " clock_off_rounds=", clockOffRounds,
         " ready=", int(rd.state(epochTime())) == 0,
         " tls=", c.tls.version, " connects=", c.connects, " requests=", c.requests,
@@ -486,19 +484,20 @@ proc run(opts: Table[string, string]) =
         inc rs.passes
         var everyoneAnswered = true
         try:
-          for (h, p) in peerAddrs(opts):
-            try:
-              if rs.planOrDefer(st, h & ":" & $p, getter(h, p), int64(now)):
-                try:
-                  discard repairEvents(opts["data"], getter(h, p), int64(epochTime()), eventRetention)
-                except StepOutOfTime:
-                  inc rs.deferred       # the next pass goes on
-              else:
-                everyoneAnswered = false    # the peer's units were not read: not caught up, but no fault
-            except CatchableError as e:
-              inc rs.errors
-              everyoneAnswered = false
-              stderr.writeLine "repair: ", h, ":", p, ": ", e.msg
+          st.meter.measure(phRepairPlan):
+            for (h, p) in peerAddrs(opts):
+              try:
+                if rs.planOrDefer(st, h & ":" & $p, getter(h, p), int64(now)):
+                  try:
+                    discard repairEvents(opts["data"], getter(h, p), int64(epochTime()), eventRetention)
+                  except StepOutOfTime:
+                    inc rs.deferred       # the next pass goes on
+                else:
+                  everyoneAnswered = false    # the peer's units were not read: not caught up, but no fault
+              except CatchableError as e:
+                inc rs.errors
+                everyoneAnswered = false
+                stderr.writeLine "repair: ", h, ":", p, ": ", e.msg
         except CatchableError as e:
           inc rs.errors
           everyoneAnswered = false
@@ -510,7 +509,8 @@ proc run(opts: Table[string, string]) =
         rs.queue.delete(0)
         try:
           let (h, p) = splitHostPort(u.peer)
-          rs.work(st, u, getter(h, p), int64(epochTime()))
+          st.meter.measure(phRepairWork):
+            rs.work(st, u, getter(h, p), int64(epochTime()))
         except StepOutOfTime:
           rs.queue.insert(u, 0)      # goes on in the next step, its span stays unsealed
           inc rs.deferred

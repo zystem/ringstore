@@ -320,7 +320,8 @@ proc work*(r: var RepairState, s: var Store, u: Unit, get: Getter, nowSeconds: i
     raise
   finally:
     if not carryOn: s.hold.excl span
-  s.maintain(nowSeconds)
+  s.meter.measure(phSeal):
+    s.maintain(nowSeconds)
   inc r.unitsChecked
   if filled > 0 or owned > 0: inc r.unitsRepaired
   r.slotsFilled += filled

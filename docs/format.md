@@ -14,6 +14,7 @@ read, merged, checked or copied with nothing beside it.
 | `l<N>/w-<first>-<stamp>.rw` | window file: a window of the open span, a repair patch, or the aggregates of a sealed span of the level below; entries not compressed |
 | `l<N>/s-<first>.rs` | sealed segment: one span of level N; entries compressed with zstd |
 | `l<N>/*.tmp` | a file being written; renamed into place when it is complete and synced |
+| `l<N>/*.tmp.i`, `*.tmp.k` | the index and the keys of that file, written aside while it is made (so memory does not grow with the series) and copied into it at the end; all three are removed when the store opens, if a crash left them |
 | `l<N>/*.bad` | a file that failed a check, moved aside; never read; deleted with the data of its time (retention) |
 
 `<first>` is the first slot of the file (unix seconds / step of the level).
