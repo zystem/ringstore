@@ -2,7 +2,7 @@
 
 Kind: reference.
 
-**The latest release is 0.3.1 (2026-12-14); 0.3.0 and 0.2.1 were published on 2026-12-14, 0.2.0 on 2026-12-13, 0.1.1 and the first one, 0.1.0, on 2026-12-11.** 0.3.1 is
+**The latest release is 0.3.2 (2026-12-14); 0.3.1, 0.3.0 and 0.2.1 were published on 2026-12-14, 0.2.0 on 2026-12-13, 0.1.1 and the first one, 0.1.0, on 2026-12-11.** 0.3.2 is
 the supported one, and 0.2.1 for 30 days after 0.3.0 (until 2027-01-13), for High and Critical security problems only; the head of `main` is supported for development only.
 
 | What | Supported | Notes |
