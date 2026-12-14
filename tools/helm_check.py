@@ -95,6 +95,7 @@ def defaults():
     assert pod["volumes"][0]["secret"]["secretName"] == "rs-tls"
     assert pod["securityContext"]["runAsNonRoot"] is True and c["securityContext"]["readOnlyRootFilesystem"] is True
     assert c["readinessProbe"]["exec"]["command"][:2] == ["/ringstore", "ready"]
+    assert c["readinessProbe"]["timeoutSeconds"] == 5 and c["readinessProbe"]["periodSeconds"] == 10
     role = one(objs, "ClusterRole")
     assert role["metadata"]["name"] == "rs-ringstore-ns1"
     assert one(objs, "ClusterRoleBinding")["roleRef"]["name"] == role["metadata"]["name"]
@@ -283,10 +284,18 @@ def every_option_is_one_the_program_reads():
         assert f'"{name}"' in source, f"--{name} is in the chart but ringstore.nim has no \"{name}\""
 
 
+def readiness_probe_timeout():
+    objs = render(*BASE, "--set", "readinessProbe.timeoutSeconds=2")
+    c = one(objs, "StatefulSet")["spec"]["template"]["spec"]["containers"][0]
+    assert c["readinessProbe"]["timeoutSeconds"] == 2, c["readinessProbe"]
+    fails(*BASE, "--set", "readinessProbe.timeoutSeconds=0", message="/readinessProbe/timeoutSeconds")
+    fails(*BASE, "--set", "readinessProbe.timeout=3", message="readinessProbe")
+
+
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
          api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
          persistence, cert_manager, switches, names, config_values, signals_and_events_are_always_on, schema_refuses,
-         every_option_is_one_the_program_reads]
+         every_option_is_one_the_program_reads, readiness_probe_timeout]
 
 
 def main():
