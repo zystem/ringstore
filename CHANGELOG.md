@@ -6,8 +6,11 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 - **Removed** the switches `--signals` (chart `config.signals`) and `--events` (chart `events.enabled`): every signal (`crate`, `start`, `throttle`, `memkinds`, `diskio`, `psi`) and the log of terminations are always on, because the readers of the data (kubik) need them. A replica started with `--signals` or `--events` stops with a message; the chart refuses the old values `config.signals` and `events.enabled`, so remove them from your values. The ClusterRole always has `watch` on pods. **Cost:** one more request per node to `/metrics/cadvisor`, about 14 series per container instead of 5, and the pod watch (its first list is the peak of memory, 8.7 MiB on a cluster of 148 containers, [docs/measurements/2026-12-14-admin-home.md](docs/measurements/2026-12-14-admin-home.md)); `--event-retention` stays.
 
-- **Fixed** a certificate chain: a replica sent only the first certificate of `tls.crt`, so an identity from an intermediate CA (the usual output of cert-manager with an intermediate issuer) was refused by the other side with `TLS write failed, BearSSL error 62` (`X509_NOT_TRUSTED`). It now sends the whole chain, up to 4 certificates, own certificate first. `ca.pem` is still one trust anchor: its first certificate.
+## 0.2.1 - 2026-12-14
 
+No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.2.0 (unchanged; read against their notices on 2026-12-13).
+
+- **Fixed** a certificate chain: a replica sent only the first certificate of `tls.crt`, so an identity from an intermediate CA (the usual output of cert-manager with an intermediate issuer) was refused by the other side with `TLS write failed, BearSSL error 62` (`X509_NOT_TRUSTED`). It now sends the whole chain, up to 4 certificates, own certificate first. `ca.pem` is still one trust anchor: its first certificate.
 - **Added** to the chart: `tls.certManager.enabled` makes a cert-manager `Certificate` (the name `ringstore`, server and client use, ECDSA P-256, 1 year, renewed 30 days before the end) and uses its Secret; `tls.caKey` names the key of the CA in a Secret (`ca.crt` for cert-manager's); `statefulSetAnnotations`. A renewed certificate is still read when a replica starts: restart the replicas after a renewal ([docs/helm.md](docs/helm.md)).
 - **Changed** the chart's default `persistence.size` from `1Gi` to `1536Mi` (1.5 GiB). A claim that exists keeps its size.
 
