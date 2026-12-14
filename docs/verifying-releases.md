@@ -1,6 +1,6 @@
 # Verifying a release
 
-Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11 and 0.2.0 on 2026-12-13 (see the end
+Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11, 0.2.0 on 2026-12-13 and 0.2.1 on 2026-12-14 (see the end
 of the page for what passed and what did not).
 
 Every release (a tag `vX.Y.Z`) is built by the release workflow on a
@@ -92,6 +92,8 @@ It prints `Good "git" signature for ... with ED25519 key SHA256:lW4afK66...`.
 The release assets are verified as above, independently of the tag.
 
 ## What was run
+
+**2026-12-14 on the release 0.2.1** (tag `v0.2.1` on `f5c3c43`, workflow run 49194392200, success), from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal; `cosign verify-blob` with the identity of the tag and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for `ghcr.io/zystem/ringstore:0.2.1` and `ghcr.io/zystem/charts/ringstore:0.2.1`: passed; `gh attestation verify` passed for the binary, the chart `.tgz` and the image; the binary prints its usage; `helm show chart` and `helm show values` with no login (registry config empty): version 0.2.1, values have `certManager`; `git tag -v` with only the `allowed_signers` of this page: `Good "git" signature` with `SHA256:lW4afK66...`. The packages were already public, so step 4 of [releasing.md](releasing.md) was not needed. **Not run for 0.2.1:** the install in a cluster.
 
 **2026-12-13 on the release 0.2.0** (tag `v0.2.0` on `7c05f7e`, workflow run 49161769802, success), from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal; `cosign verify-blob` with the identity of the tag and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for `ghcr.io/zystem/ringstore:0.2.0` and `ghcr.io/zystem/charts/ringstore:0.2.0`: passed; `gh attestation verify` passed for the binary, the chart `.tgz` and the image; the binary prints its usage; `helm show chart` and `helm show values` with no login (registry config empty): version 0.2.0, values have `signals`; `git tag -v` with only the `allowed_signers` of this page: `Good "git" signature` with `SHA256:lW4afK66...`. **Not run for 0.2.0:** the install in a cluster, the visibility of the packages through the API (the token has no `read:packages`; the anonymous `helm show` worked, which is the check that matters).
 
