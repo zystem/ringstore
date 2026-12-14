@@ -4,6 +4,8 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Changed** the first list of the pods (the events log) is read in pages of 2 pods instead of 20, which lowers the memory peak of a replica at the start by about 4.5 MiB (10.9 to 6.4 MiB against a cluster of 148 containers, run from one machine: [docs/measurements/2026-12-14-pod-list-memory.md](docs/measurements/2026-12-14-pod-list-memory.md)). The cost is more requests at the start and after an expired watch.
+
 ## 0.3.0 - 2026-12-14
 
 No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.2.1 (unchanged; read against their notices on 2026-12-13). **Upgrading from 0.2.x breaks values files that set `config.signals` or `events.enabled`:** remove them (see the first entry).
