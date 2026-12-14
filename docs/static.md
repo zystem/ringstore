@@ -46,9 +46,11 @@ python3 -I tools/ci.py --musl
 
 builds the binary (`build/ringstore-musl`) and every test program static
 against musl and runs them, with the same JUnit XML check as the normal run.
-The CI workflow has a job `static` for it. It is not a required check: it
-needs `musl-tools` from the package archive, and a failure there must not
-block a merge by itself, but the result is shown in the pull request.
+The CI workflow has a job `static` for it. It is a required check of `main`
+(since 2026-12-14, with `asan` and `coverage`; before, only `test` and `dco`
+were, and a pull request was merged while these three still ran). It needs
+`musl-tools` from the package archive: when the archive is down the job fails
+and the merge waits until it is run again.
 
 ## Differences from the glibc build
 
