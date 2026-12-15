@@ -80,8 +80,8 @@ readinessProbe:
 ```
 
 `timeoutSeconds` must be more than the 1 s default: the port of the replicas serves one connection at a
-time, so `/readyz` can wait behind a request of a peer's repair (up to about 5 s on a development cluster on
-2026-12-14, `repair_req_ms_max`). With 1 s, probes of all three replicas timed out within an hour there.
+time, so `/readyz` can wait behind a request of a peer's repair (`repair_req_ms_max` in the stats line is the
+longest one). With 1 s the probe can time out, and the replica leaves the endpoints for a while.
 
 Not run: this manifest was not applied to a cluster.
 
