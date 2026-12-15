@@ -79,6 +79,8 @@ image. The packages were public at once (the chart pulled with no login). The
 checks of [verifying-releases.md](verifying-releases.md) were then run on the
 assets; the result is in that page. `tools/release.py --no-push` had been run
 before on a developer machine.
+**2026-12-14, the release 0.3.3** (tag `v0.3.3` on `6b64668`, signed with the same key): the workflow ran once and succeeded, 9 assets; [verifying-releases.md](verifying-releases.md) was run on them. Only the chart changed (the readiness probe): the binary has the same SHA-256 as the one of 0.3.2.
+
 **2026-12-14, the release 0.3.2** (tag `v0.3.2` on `824b371`, signed with the same key): the workflow ran once and succeeded, 9 assets; [verifying-releases.md](verifying-releases.md) was run on them. The tag is on the merge of the release PR, not on the head of `main` (the merge of a documents-only change, PR 48, came after it).
 
 **2026-12-14, the release 0.3.1** (tag `v0.3.1` on `548051b`, signed with the same key): the workflow ran once and succeeded, 9 assets; [verifying-releases.md](verifying-releases.md) was run on them.
