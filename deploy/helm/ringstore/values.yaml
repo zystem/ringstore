@@ -81,7 +81,7 @@ persistence:
   emptyDirSizeLimit: 512Mi  # used when persistence is off
 
 readinessProbe:
-  timeoutSeconds: 5           # the probe is `ringstore ready`; the port serves one connection at a time, so it can wait behind a repair request of a peer
+  timeoutSeconds: 5           # the probe is `ringstore ready`; the probe goes to the ready port, which has a thread of its own
 
 resources:
   requests: {cpu: 10m, memory: 16Mi}

@@ -22,7 +22,7 @@ applications.
 | Threat | Where | What is done |
 |---|---|---|
 | An unauthenticated client reads or probes the data | read API, metrics API | mTLS with a CA of its own for each port; a client certificate whose name is not allowed gets 403 on the metrics API |
-| A malicious request crashes or exhausts the server | the HTTP parser of `server.nim` | a header limit of 8192 bytes, a request line and a path parsed by hand and refused when malformed, the read API takes one connection at a time, no request body is read |
+| A malicious request crashes or exhausts the server | the HTTP parser of `server.nim` | a header limit of 8192 bytes, a request line and a path parsed by hand and refused when malformed, each worker of the read API takes one connection at a time (`--workers`, 3 by default), no request body is read |
 | A hostile answer of the API server or a kubelet | the scrape loop | the text of `/metrics/resource` is parsed line by line and what is not a number is dropped; JSON of the pod list is read in pages of 10; a value that goes back, a stale time or a clock that differs by more than `--max-clock-skew` is not stored ([clock.md](clock.md)) |
 | A hostile peer in repair | repair client | the peer needs a certificate with the name `ringstore` from the same CA; what it sends is checked for form, and only empty slots are filled |
 | A weak or wrong TLS setup | `rstls.c`, BearSSL | TLS 1.2 and 1.3 only (BearSSL); the server certificate of the API server is verified against `--ca` with the name `--server-name`; a peer is verified against `--tls-ca` with `--peer-server-name` |

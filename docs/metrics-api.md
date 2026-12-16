@@ -166,8 +166,8 @@ A first try of this check was dropped: the HPA was created before the
 switch and scaled the Deployment on metrics-server's numbers, so it proved
 nothing about ringstore. Only one HPA, one run; no scale down was watched.
 
-**Not run:** several HPAs at once (the listener answers one connection at a
+**Not run:** several HPAs at once (each worker of the listener answers one connection at a
 time and opens a new TLS session for each request); scale down; a long run;
-several clients at once (the listener answers one connection at a time);
+several clients at once (each worker of the listener answers one connection at a time);
 the static build under the tests (it ran in the cluster); a rotation of the
 certificates (a replica reads them at start).
