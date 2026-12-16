@@ -3,7 +3,7 @@
 ## server name. Test keys and certificates are made with `openssl` in a
 ## temporary directory (testpki.nim). Results: build/t_server.xml (JUnit).
 
-import std/[atomics, os, streams, strutils, unittest, uri]
+import std/[atomics, net, os, monotimes, streams, strutils, times, unittest, uri]
 import ringstore/[events, http, ready, server, store, tls]
 import testpki
 
@@ -199,6 +199,42 @@ suite "bind address":
     other.port = p2
     expect(CatchableError):
       discard other.fetch("/healthz")
+
+  test "a probe port answers while every worker of the replica port is held by a slow client":
+    # Three workers, three connections that never finish their handshake (a worker waits up to 10 s for
+    # each): the replica port takes no new client, but the probe port still answers at once and serves
+    # nothing but /healthz and /readyz. With two held, the third worker serves a normal request.
+    boundPort.store(0)
+    boundProbePort.store(0)
+    var th4: Thread[ServerArgs]
+    createThread(th4, serve, ServerArgs(dir: dataDir, caPem: pem("ca.pem"),
+                                        certPem: pem("node.pem"), keyPem: pem("node.key"),
+                                        port: 0, workers: 3, probe: true, probePort: 0))
+    while boundPort.load == 0 or boundProbePort.load == 0: sleep(10)
+    let pMain = boundPort.load
+    let pProbe = boundProbePort.load
+    var held: seq[Socket]
+    proc hold() =
+      let sk = newSocket()
+      sk.connect("127.0.0.1", Port(pMain))
+      held.add sk
+    hold(); hold()
+    sleep(200)          # both workers are now inside accept of the held connections
+    var one = client("ca.pem", "node.pem", "node.key", at = pMain)
+    let t0 = getMonoTime()
+    check one.fetch("/healthz") == (200, @["ok"])
+    check (getMonoTime() - t0).inMilliseconds < 2000
+    hold()
+    sleep(200)
+    var pr = client("ca.pem", "node.pem", "node.key", at = pProbe)
+    let t1 = getMonoTime()
+    let (st, body) = pr.fetch("/readyz")
+    check st in [200, 503]
+    check body.len == 1
+    check (getMonoTime() - t1).inMilliseconds < 2000
+    var pr2 = client("ca.pem", "node.pem", "node.key", at = pProbe)
+    check pr2.fetch("/v1/series")[0] == 404
+    for sk in held: sk.close()
 
 junit.close()
 removeDir(pki)

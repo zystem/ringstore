@@ -73,17 +73,24 @@ A change needs a restart.
 ```yaml
 readinessProbe:
   exec:
-    command: ["ringstore", "ready", "--port=8443",
+    command: ["ringstore", "ready", "--port=8445",
               "--tls-ca=/tls/ca.pem", "--tls-cert=/tls/tls.crt", "--tls-key=/tls/tls.key"]
   periodSeconds: 10
   timeoutSeconds: 5
 ```
 
-`timeoutSeconds` must be more than the 1 s default: the port of the replicas serves one connection at a
-time, so `/readyz` can wait behind a request of a peer's repair (`repair_req_ms_max` in the stats line is the
-longest one). With 1 s the probe can time out, and the replica leaves the endpoints for a while.
+The probe goes to `--ready-port` (the chart sets `--ready-port=8445`, on `127.0.0.1` only), a listener with a
+thread of its own, so it does not wait behind the requests of peers on `--listen` (`repair_req_ms_max` in the
+stats line is the longest one; the replica port is served by `--workers` threads, 3 by default). Without
+`--ready-port` the probe has to use `--listen`; then `timeoutSeconds` must be more than the 1 s default,
+or the probe can time out behind a repair request and the replica leaves the endpoints for a while.
 
-Not run: this manifest was not applied to a cluster.
+Run on 2026-12-16: `tests/t_server.nim` holds every worker of a server with 3 workers by slow clients
+(connections without a handshake): the probe port answers at once and a normal request is served while two
+workers are held; with 1 worker the same test fails. `tools/helm_check.py` (22 cases) and `tools/ci.py` (15
+test programs) passed. Memory of the threads, measured on one machine with the musl build: about 0.1 MiB idle, and a peak 1.0 MiB higher
+when three large replies are built at once ([measurement](measurements/2026-12-16-port-threads.md)). **Not run:**
+this manifest in a cluster, and the size of a replica there with 3 workers.
 
 Do **not** use `ringstore ready` as a liveness probe: it exits 1 while the
 replica is catching up, and the kubelet would restart it for that. For

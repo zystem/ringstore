@@ -94,7 +94,8 @@ def defaults():
     assert data and data[0]["emptyDir"]["sizeLimit"] == "512Mi"
     assert pod["volumes"][0]["secret"]["secretName"] == "rs-tls"
     assert pod["securityContext"]["runAsNonRoot"] is True and c["securityContext"]["readOnlyRootFilesystem"] is True
-    assert c["readinessProbe"]["exec"]["command"][:2] == ["/ringstore", "ready"]
+    assert c["readinessProbe"]["exec"]["command"][:3] == ["/ringstore", "ready", "--port=8445"]
+    assert "--ready-port=8445" in a, a
     assert c["readinessProbe"]["timeoutSeconds"] == 5 and c["readinessProbe"]["periodSeconds"] == 10
     role = one(objs, "ClusterRole")
     assert role["metadata"]["name"] == "rs-ringstore-ns1"
@@ -292,10 +293,16 @@ def readiness_probe_timeout():
     fails(*BASE, "--set", "readinessProbe.timeout=3", message="readinessProbe")
 
 
+def api_port_is_not_a_fixed_port():
+    for port in ("8443", "8445"):
+        fails(*BASE, "--set", "api.enabled=true", "--set", "api.existingSecret=x", "--set", f"api.port={port}",
+              message="api.port must not be")
+
+
 CASES = [lint, needs_image, needs_tls_secret, defaults, image_tag_and_pull_secrets, api_needs_its_secret, api_on,
          api_names, apiservice, read_group_off_by_default, read_group_on, read_group_needs_the_api_and_a_ca,
          persistence, cert_manager, switches, names, config_values, signals_and_events_are_always_on, schema_refuses,
-         every_option_is_one_the_program_reads, readiness_probe_timeout]
+         every_option_is_one_the_program_reads, readiness_probe_timeout, api_port_is_not_a_fixed_port]
 
 
 def main():

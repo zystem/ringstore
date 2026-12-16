@@ -5,6 +5,8 @@ Kind: reference.
 | Flag | Default | Meaning |
 |---|---|---|
 | `--listen=PORT` | none (no read API) | the port of the read API and of the repair requests; 0 = a free port chosen by the kernel |
+| `--workers=N` | 3 | threads that serve `--listen`, each one connection at a time (1 to 16); a long request of a peer holds one of them, not the others |
+| `--ready-port=PORT` | none | a second listener on `127.0.0.1` only, with a thread of its own, that serves `/healthz` and `/readyz` (404 for any other path); mutual TLS as the replica port. `0` = a free port. A probe on it never waits behind a request on `--listen` |
 | `--bind=IPV4` | all IPv4 addresses (`0.0.0.0`) | the address to listen on; `127.0.0.1` for a local reader only |
 
 A change needs a restart. `--bind` needs `--listen`. An address that is not

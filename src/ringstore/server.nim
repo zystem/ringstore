@@ -24,7 +24,7 @@
 ##
 ## The client must present a certificate from the CA given to the server.
 
-import std/[atomics, net, strutils, tables, times, uri]
+import std/[atomics, nativesockets, net, strutils, tables, times, uri]
 import tls, store, repair, lanes, ready, snapshot, metricsapi, selector, readapi, events
 
 type ServerArgs* = object
@@ -32,8 +32,12 @@ type ServerArgs* = object
   caPem*, certPem*, keyPem*: string
   port*: int          ## 0 = a free port chosen by the kernel
   bindAddr*: string   ## the address to listen on; "" = all IPv4 addresses (0.0.0.0)
+  workers*: int       ## threads that serve `port`, each one connection at a time; < 1 = 1
+  probe*: bool        ## a listener of its own for /healthz and /readyz, on 127.0.0.1 (`probePort`)
+  probePort*: int     ## 0 = a free port chosen by the kernel
 
 var boundPort*: Atomic[int]     ## the port in use, once listening (tests read it)
+var boundProbePort*: Atomic[int] ## the port of the probe listener, once listening
 var readyState*: Atomic[int]    ## a NotReady value, set by the scraping loop (0 = ready)
 var apiPort*: Atomic[int]       ## the port of the metrics API, once listening
 var served*: Atomic[int]        ## requests answered
@@ -180,7 +184,7 @@ proc serveLanes(c: var TlsClient, dir: string, workload: bool, q: Table[string, 
   c.flushChunk(w)
   c.write("0\r\n\r\n")
 
-proc handle(c: var TlsClient, a: ServerArgs) =
+proc handle(c: var TlsClient, a: ServerArgs, probeOnly = false) =
   var r: Reader
   var line = ""
   var total = 0
@@ -196,6 +200,9 @@ proc handle(c: var TlsClient, a: ServerArgs) =
     c.respond("405 Method Not Allowed", "only GET\n")
     return
   let u = parseUri(parts[1])
+  if probeOnly and u.path notin ["/healthz", "/readyz"]:
+    c.respond("404 Not Found", "the probe port serves /healthz and /readyz only\n")
+    return
   var q = initTable[string, string]()
   for k, v in decodeQuery(u.query): q[k] = v
   case u.path
@@ -265,13 +272,19 @@ proc handle(c: var TlsClient, a: ServerArgs) =
   else:
     c.respond("404 Not Found", "unknown path\n")
 
-proc serve*(a: ServerArgs) {.thread.} =
+type WorkerArgs = object
+  a: ServerArgs
+  fd: int            ## the listening socket, shared by the threads that serve it
+  probeOnly: bool
+
+proc workerLoop(w: WorkerArgs) {.thread.} =
+  ## Takes connections from the shared listening socket one at a time; the kernel gives each new
+  ## connection to one of the threads that wait in accept, so a thread busy with a long request
+  ## is not given another one while another thread is free.
+  let a = w.a
   var tlsConn = newTlsClient(a.caPem, a.certPem, a.keyPem)
-  let lsock = newSocket()
-  lsock.setSockOpt(OptReuseAddr, true)
-  lsock.bindAddr(Port(a.port), (if a.bindAddr.len > 0: a.bindAddr else: "0.0.0.0"))
-  lsock.listen()
-  boundPort.store(int(lsock.getLocalAddr()[1]))
+  let lsock = newSocket(SocketHandle(w.fd), buffered = false)
+  let handshakeMs = if w.probeOnly: 3_000 else: 10_000
   while true:
     var client: Socket
     try:
@@ -279,12 +292,41 @@ proc serve*(a: ServerArgs) {.thread.} =
     except OSError:
       continue
     try:
-      tlsConn.accept(client)
-      handle(tlsConn, a)
+      tlsConn.accept(client, handshakeMs)
+      handle(tlsConn, a, w.probeOnly)
       served.atomicInc
     except CatchableError:
       refused.atomicInc
     tlsConn.close()
+
+proc listenOn(bindAddr: string, port: int): Socket =
+  result = newSocket()
+  result.setSockOpt(OptReuseAddr, true)
+  result.bindAddr(Port(port), bindAddr)
+  result.listen()
+
+proc spawn(w: WorkerArgs) =
+  ## A thread that is never joined: it serves until the process ends.
+  let th = create(Thread[WorkerArgs])
+  createThread(th[], workerLoop, w)
+
+proc serve*(a: ServerArgs) {.thread.} =
+  ## Serves `a.port` with `a.workers` threads (this one is the first), and, when `a.probe` is set, /healthz and
+  ## /readyz on 127.0.0.1:`a.probePort` with a thread of its own: a probe never waits behind a long request of
+  ## a peer.
+  var a = a
+  a.workers = max(a.workers, 1)
+  let lsock = listenOn(if a.bindAddr.len > 0: a.bindAddr else: "0.0.0.0", a.port)
+  if a.probe:
+    let psock = listenOn("127.0.0.1", a.probePort)
+    GC_ref(psock)      # the descriptor lives as long as the process
+    boundProbePort.store(int(psock.getLocalAddr()[1]))
+    spawn(WorkerArgs(a: a, fd: int(psock.getFd), probeOnly: true))
+  GC_ref(lsock)
+  boundPort.store(int(lsock.getLocalAddr()[1]))
+  for i in 1 ..< a.workers:
+    spawn(WorkerArgs(a: a, fd: int(lsock.getFd), probeOnly: false))
+  workerLoop(WorkerArgs(a: a, fd: int(lsock.getFd), probeOnly: false))
 
 # ---------------------------------------------------------------- metrics.k8s.io
 
