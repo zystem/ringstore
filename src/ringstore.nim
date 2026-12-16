@@ -5,7 +5,7 @@
 ##                  [--cert=FILE --key=FILE | --token-file=FILE] --data=DIR [--step=10]
 ##                  [--window-slots=6] [--raw-retention=SECONDS (14 days)]
 ##                  [--retention=SECONDS (30 days)] [--duration=SECONDS]
-##                  [--listen=PORT [--bind=IPV4 (all)] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
+##                  [--listen=PORT [--bind=IPV4 (all)] [--workers=3] [--ready-port=PORT] --tls-ca=FILE --tls-cert=FILE --tls-key=FILE]
 ##                  [--stats-every=60] [--event-retention=SECONDS (365 days)]
 ##                  [--peers=HOST:PORT,... | --peer-dns=NAME:PORT] [--self-ip=IP]
 ##                  [--peer-server-name=ringstore] [--repair-every=60]
@@ -170,8 +170,12 @@ proc run(opts: Table[string, string]) =
         if parseIpAddress(bindTo).family != IPv4: raise newException(ValueError, "not IPv4")
       except ValueError:
         quit "--bind must be an IPv4 address, got: " & bindTo
+    let workers = parseInt(opts.getOrDefault("workers", "3"))
+    if workers < 1 or workers > 16: quit "--workers must be from 1 to 16, got: " & $workers
     var th {.global.}: Thread[ServerArgs]
     createThread(th, serve, ServerArgs(dir: opts["data"], port: parseInt(opts["listen"]), bindAddr: bindTo,
+      workers: workers, probe: "ready-port" in opts,
+      probePort: (if "ready-port" in opts: parseInt(opts["ready-port"]) else: 0),
       caPem: readFile(opts["tls-ca"]), certPem: readFile(opts["tls-cert"]),
       keyPem: readFile(opts["tls-key"])))
   let apiMaxAge = parseInt(opts.getOrDefault("api-max-age", "180"))

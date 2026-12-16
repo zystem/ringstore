@@ -4,6 +4,8 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Changed** the replica port is served by 3 threads (`--workers`, 1 to 16) instead of one, and `--ready-port=PORT` is a listener of its own on `127.0.0.1` for `/healthz` and `/readyz` with a thread of its own. Before, one connection at a time was served, so `/readyz` and the reads could wait behind a long request of a peer. The chart sets `--ready-port=8445`, the probe uses it, and the container has a port `ready` (8445). `api.port` must not be 8445.
+
 - **Fixed** a corrupt compressed block (a file, or a reply of a peer) whose running sums left the range of a 64-bit integer raised `OverflowDefect`, which the readers do not catch; it is now refused as a bad block (`ValueError`). Found by a fuzz target of the block codec (`fuzz/fuzz_codec.nim`, libFuzzer through clang); the input is a regression test.
 
 ## 0.3.3 - 2026-12-14

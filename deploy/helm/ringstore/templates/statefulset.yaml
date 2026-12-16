@@ -11,6 +11,9 @@
 {{- $tls = required "tls.existingSecret is required (ca.pem, tls.crt, tls.key: see docs/helm.md), or set tls.certManager.enabled" .Values.tls.existingSecret }}
 {{- end }}
 {{- $apiTls := "" }}
+{{- if and .Values.api.enabled (or (eq (int64 .Values.api.port) 8443) (eq (int64 .Values.api.port) 8445)) }}
+{{- fail "api.port must not be 8443 (replica port) or 8445 (probe port)" }}
+{{- end }}
 {{- if and .Values.api.read.enabled (not .Values.api.enabled) }}
 {{- fail "api.read.enabled needs api.enabled (the read group is served on the API port)" }}
 {{- end }}
@@ -73,6 +76,7 @@ spec:
             - --token-file=/var/run/secrets/kubernetes.io/serviceaccount/token
             - --data=/data
             - --listen=8443
+            - --ready-port=8445
             - --tls-ca=/tls/ca.pem
             - --tls-cert=/tls/tls.crt
             - --tls-key=/tls/tls.key
@@ -108,12 +112,13 @@ spec:
                   fieldPath: status.podIP
           ports:
             - {name: https, containerPort: 8443}
+            - {name: ready, containerPort: 8445}
             {{- if .Values.api.enabled }}
             - {name: api, containerPort: {{ .Values.api.port | int64 }}}
             {{- end }}
           readinessProbe:
             exec:
-              command: ["/ringstore", "ready", "--port=8443",
+              command: ["/ringstore", "ready", "--port=8445",
                         "--tls-ca=/tls/ca.pem", "--tls-cert=/tls/tls.crt", "--tls-key=/tls/tls.key"]
             periodSeconds: 10
             timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds | int64 }}
