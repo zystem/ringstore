@@ -5,7 +5,7 @@
 ## raises only the error it documents (ValueError); it never reads out of range or crashes. Debug builds keep
 ## the bounds and overflow checks on. Results: build/t_fuzz.xml (JUnit).
 
-import std/[random, sequtils, streams, strutils, unittest]
+import std/[os, random, sequtils, streams, strutils, unittest]
 import ringstore/[codec, metricsapi, prom, selector]
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_fuzz.xml", fmWrite))
@@ -95,6 +95,26 @@ suite "fuzz":
       except ValueError:
         discard
     check true
+
+  test "the codec: a block whose sums leave int64 is refused, and the saved corpus replays (fuzz/fuzz_codec.nim)":
+    # Found by libFuzzer on 2026-12-16: undiffs raised OverflowDefect, which no `except ValueError` catches.
+    let overflow = @[0xff'u8, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0x1f, 0x05, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,
+                     0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02]
+    var p: seq[bool]
+    var v: seq[float64]
+    try:
+      decodeBlock(overflow, p, v)
+    except ValueError:
+      discard
+    var files = 0
+    for f in walkFiles("tests/corpus/codec/*"):
+      let data = cast[seq[byte]](readFile(f))
+      try:
+        decodeBlock(data, p, v)
+      except ValueError:
+        discard
+      inc files
+    check files > 100
 
 junit.close()
 quit(if programResult == 0: 0 else: 1)

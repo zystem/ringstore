@@ -190,7 +190,13 @@ proc diffs(q: var seq[int64], k: int) =
 
 proc undiffs(q: var seq[int64], k: int) =
   for t in countdown(k, 1):
-    for i in t .. q.high: q[i] = q[i] + q[i - 1]
+    for i in t .. q.high:
+      let a = q[i]
+      let b = q[i - 1]
+      # a corrupt block can make the sum leave int64: a bad block, not an OverflowDefect
+      if (b > 0 and a > high(int64) - b) or (b < 0 and a < low(int64) - b):
+        raise newException(ValueError, "block values out of range")
+      q[i] = a + b
 
 # ---------------------------------------------------------------- block
 
