@@ -4,6 +4,10 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+## 0.3.4 - 2026-12-16
+
+No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.3 (unchanged). `tools/deps_check.py` was run on 2026-12-16: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0; the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-16.
+
 - **Changed** the replica port is served by 3 threads (`--workers`, 1 to 16) instead of one, and `--ready-port=PORT` is a listener of its own on `127.0.0.1` for `/healthz` and `/readyz` with a thread of its own. Before, one connection at a time was served, so `/readyz` and the reads could wait behind a long request of a peer. The chart sets `--ready-port=8445`, the probe uses it, and the container has a port `ready` (8445). `api.port` must not be 8445.
 
 - **Fixed** a corrupt compressed block (a file, or a reply of a peer) whose running sums left the range of a 64-bit integer raised `OverflowDefect`, which the readers do not catch; it is now refused as a bad block (`ValueError`). Found by a fuzz target of the block codec (`fuzz/fuzz_codec.nim`, libFuzzer through clang); the input is a regression test.
