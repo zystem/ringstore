@@ -4,6 +4,10 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+## 0.3.5 - 2026-12-17
+
+No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.4 (unchanged). `tools/deps_check.py` was run on 2026-12-17: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0 (newer releases exist: zstd 1.6.0, Nim 2.4.4); the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-17.
+
 - **Added** two fields of the stats line: `repair_filled_kinds` (the slots repair filled, by kind of series) and `rate_repeated` (how many times the kubelet showed the same observation again, which leaves a rate slot empty). They show where the gaps that repair fills come from ([docs/repair.md](docs/repair.md)).
 
 ## 0.3.4 - 2026-12-16
