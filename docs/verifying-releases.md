@@ -1,6 +1,6 @@
 # Verifying a release
 
-Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11, 0.2.0 on 2026-12-13, 0.2.1, 0.3.0, 0.3.1, 0.3.2 and 0.3.3 on 2026-12-14, 0.3.4 on 2026-12-16 (see the end
+Kind: how-to (for the user). Run on the releases 0.1.0 and 0.1.1 on 2026-12-11, 0.2.0 on 2026-12-13, 0.2.1, 0.3.0, 0.3.1, 0.3.2 and 0.3.3 on 2026-12-14, 0.3.4 on 2026-12-16, 0.3.5 on 2026-12-17 (see the end
 of the page for what passed and what did not).
 
 Every release (a tag `vX.Y.Z`) is built by the release workflow on a
@@ -92,6 +92,8 @@ It prints `Good "git" signature for ... with ED25519 key SHA256:lW4afK66...`.
 The release assets are verified as above, independently of the tag.
 
 ## What was run
+
+**2026-12-17 on the release 0.3.5** (tag `v0.3.5` on `09fe964`, workflow run 50116695763, success), from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal (SHA-256 of the binary `204ca831...d3d29`); `cosign verify-blob` with the identity of the tag and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for `ghcr.io/zystem/ringstore:0.3.5` and `ghcr.io/zystem/charts/ringstore:0.3.5`: passed (exit 0); `gh attestation verify` passed (exit 0) for the binary, the chart `.tgz` and the image; the binary prints its usage and holds the strings `rate_repeated` and `repair_filled_kinds`; `helm show chart` with no login (registry config empty): version and appVersion 0.3.5; `git tag -v` with only the `allowed_signers` of this page: `Good "git" signature` with `SHA256:lW4afK66...`. **Not run for 0.3.5:** the install in a cluster.
 
 **2026-12-16 on the release 0.3.4** (tag `v0.3.4` on `01e5cf6`, workflow run 49907549600, success), from a fresh directory with the 9 files of `gh release download`: the `.sha256` comparison: equal (SHA-256 of the binary `6ac8df92...7024c`); `cosign verify-blob` with the identity of the tag and the issuer above: `Verified OK` for the binary, the chart `.tgz`, the SBOM and the VEX document; `cosign verify` for `ghcr.io/zystem/ringstore:0.3.4` and `ghcr.io/zystem/charts/ringstore:0.3.4`: passed (exit 0); `gh attestation verify` passed (exit 0) for the binary, the chart `.tgz` and the image; the binary prints its usage and holds the strings `ready-port` and `peak_round_kib`; `helm show chart` with no login (registry config empty): version and appVersion 0.3.4; both manifests answer 200 to an anonymous token; `git tag -v` with only the `allowed_signers` of this page: `Good "git" signature` with `SHA256:lW4afK66...`. **Not run for 0.3.4:** the install in a cluster.
 
