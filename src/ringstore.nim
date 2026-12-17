@@ -458,7 +458,7 @@ proc run(opts: Table[string, string]) =
         " bytes_verified=", st.bytesVerified,
         " repair_passes=", rs.passes, " repair_queue=", rs.queue.len,
         " repair_units_checked=", rs.unitsChecked, " repair_units_repaired=", rs.unitsRepaired,
-        " repair_slots_filled=", rs.slotsFilled, " repair_series_added=", rs.seriesAdded,
+        " repair_slots_filled=", rs.slotsFilled, " repair_filled_kinds=", filledKinds(rs), " rate_repeated=", rater.repeated, " repair_series_added=", rs.seriesAdded,
         " repair_owners_added=", rs.ownersAdded, " repair_errors=", rs.errors,
         " repair_deferred=", rs.deferred, " repair_timeouts=", repairTimeouts, " repair_req_ms_max=", repairReqMsMax,
         " peak_round_kib=", st.meter.rise(phRound), " peak_window_kib=", st.meter.rise(phWindow),

@@ -25,6 +25,7 @@ suite "rate":
     check not r.rate(k, 1_000_000, 10.0, 2, cores)     # cAdvisor repeated its value
     check r.rate(k, 1_020_000, 12.0, 3, cores)         # 2 s over the 20 s since the first observation
     check cores == 0.1
+    check r.repeated == 1                              # counted, for the stats line
 
   test "a counter that went down is a restart: no rate, and the new value is the base":
     var r = newRater(30)

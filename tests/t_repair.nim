@@ -149,6 +149,9 @@ suite "repair, direct":
     check history(dirA, key("k3")).len == 1500
     # k1 gap of span 0, span 1 of k1 and k3, k2 whole, k1 gap of the open span
     check r.slotsFilled == 100 + 2 * 720 + 1500 + 10
+    check r.filledKinds["pmem"] == r.slotsFilled   # by kind: every key of this test is a pmem one
+    check filledKinds(r) == "pmem:" & $r.slotsFilled
+    check filledKinds(RepairState()) == "none"
     # level 1 follows: the slot of level-0 slots 150-152 is there, from B
     check history(dirA, key("k1"), 1, 2).filterIt(it[0] == (base + 150) * 10) ==
           @[((base + 150) * 10, valueOf(base + 152, 1000.0))]
@@ -226,8 +229,9 @@ suite "repair, direct":
       honest(path, onLine)
     var st = newStore(dirA, ws, levels)
     var filled, added, owned: int
+    var kinds: Table[string, int]
     expect RepairError:
-      st.repairUnit(liar, span0, 720, filled, added, owned)
+      st.repairUnit(liar, span0, 720, filled, added, owned, kinds)
     check filled == 0
     st.close()
 

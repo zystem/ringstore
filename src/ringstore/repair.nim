@@ -153,7 +153,8 @@ proc mine(l: LocalRange, kh: uint64, nbytes: int): seq[byte] =
   l.mine(kh, nbytes, found)
 
 proc repairUnit*(s: var Store, get: Getter, first: int64, slots: int,
-                 filled, added, ownersAdded: var int) =
+                 filled, added, ownersAdded: var int,
+                 kinds: var Table[string, int]) =
   ## Fills our empty slots of a range of level 0, and the owners we lack,
   ## from a peer; patch window files are written. Raises RepairError (or the
   ## transport's error) on a bad answer; patches already written stay.
@@ -233,6 +234,8 @@ proc repairUnit*(s: var Store, get: Getter, first: int64, slots: int,
       if vals.len == 0: continue
       if not known: inc added                     # a series we had none of here
       filled += vals.len
+      let sep = key.find('\x1f')
+      kinds.mgetOrPut(if sep > 0: key[0 ..< sep] else: "other", 0) += vals.len
       patch.add (key, pres, vals)
     if not s.writePatch(0, first, slots, patch, ownersLeft):
       raise newException(RepairError, "cannot write a patch window")
@@ -251,6 +254,14 @@ type
     passes*, unitsChecked*, unitsRepaired*, slotsFilled*, ownersAdded*, errors*: int
     deferred*: int      ## calls that ended for lack of time in the step: not faults, the next step goes on
     seriesAdded*: int   ## series a repaired unit had none of before
+    filledKinds*: Table[string, int]   ## slots filled, by the kind of the series (the key up to its first separator)
+
+proc filledKinds*(r: RepairState): string =
+  ## For the stats line: the slots filled so far, by kind of series, as `kind:n,kind:n`; `none` before the first.
+  var parts: seq[string]
+  for k, n in r.filledKinds: parts.add k & ":" & $n
+  parts.sort()
+  result = if parts.len == 0: "none" else: parts.join(",")
 
 proc digestOrQuarantine(s: var Store, first: int64, slots: int): uint64 =
   ## Our digest of a range; a file of it that fails a check is moved aside
@@ -311,7 +322,7 @@ proc work*(r: var RepairState, s: var Store, u: Unit, get: Getter, nowSeconds: i
   s.hold.incl span
   var carryOn = false
   try:
-    s.repairUnit(get, u.first, u.slots, filled, added, owned)
+    s.repairUnit(get, u.first, u.slots, filled, added, owned, r.filledKinds)
   except CorruptFile as e:
     s.quarantine(e.file)         # the next pass fills its range
     raise newException(RepairError, e.msg)
