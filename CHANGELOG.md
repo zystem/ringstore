@@ -4,6 +4,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Added** coverage-guided fuzzing with ClusterFuzzLite in CI: a libFuzzer target for the block codec (`fuzz/fuzz_codec.nim`, built by `tools/fuzz.py`), a short run on a pull request and an hour-long run twice a day ([docs/fuzzing.md](docs/fuzzing.md)). This changes no released file.
 ## 0.3.5 - 2026-12-17
 
 No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.4 (unchanged). `tools/deps_check.py` was run on 2026-12-17: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0 (newer releases exist: zstd 1.6.0, Nim 2.4.4); the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-17.
