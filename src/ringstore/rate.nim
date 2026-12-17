@@ -16,6 +16,7 @@ type
   Rater* = object
     prev: Table[uint64, Prev]
     maxGapMs: int64
+    repeated*: int       ## the same observation again: no rate, the slot stays empty (counted since the start)
 
 proc newRater*(maxGapSeconds: int): Rater =
   Rater(prev: initTable[uint64, Prev](), maxGapMs: int64(maxGapSeconds) * 1000)
@@ -31,6 +32,7 @@ proc rate*(r: var Rater, key: uint64, tsMs: int64, value: float64, round: int64,
   if p.tsMs > 0:
     if tsMs == p.tsMs:                       # the same observation again: keep the first, no rate
       r.prev[key] = Prev(tsMs: p.tsMs, value: p.value, seen: round)
+      inc r.repeated
       return false
     if tsMs > p.tsMs and tsMs - p.tsMs <= r.maxGapMs and value >= p.value:
       cores = (value - p.value) / (float64(tsMs - p.tsMs) / 1000.0)
