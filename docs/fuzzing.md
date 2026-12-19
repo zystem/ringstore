@@ -56,7 +56,7 @@ zstd. Whether that is acceptable is the maintainer's decision.
 
 | Workflow | When | What |
 |---|---|---|
-| [cflite_pr.yml](../.github/workflows/cflite_pr.yml) | a pull request that changes `src/`, `fuzz/`, `tests/corpus/`, `tools/fuzz.py` or `.clusterfuzzlite/` | builds the targets and fuzzes them 300 s with AddressSanitizer and again with UndefinedBehaviorSanitizer; a crash fails the run |
+| [cflite_pr.yml](../.github/workflows/cflite_pr.yml) | every pull request (a required check of `main`, so no path filter: a skipped required check would block the merge) | builds the targets and fuzzes them 300 s with AddressSanitizer and again with UndefinedBehaviorSanitizer; a crash fails the run |
 | [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | 03:29 and 15:29 UTC every day, and by hand | the same for 3 600 s |
 
 The targets are built in the image of
