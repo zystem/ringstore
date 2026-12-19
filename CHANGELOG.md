@@ -4,10 +4,15 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+## 0.3.6 - 2026-12-19
+
+No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.5 (unchanged). `tools/deps_check.py` was run on 2026-12-19: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0 (newer releases exist: zstd 1.6.0, Nim 2.4.4); the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-19.
+
 - **Fixed** a peer's repair answer with an empty compressed payload made the reader raise `IndexDefect`, which no reader catches: it is now refused as a bad answer (`ValueError`). Found by the new fuzz target `fuzz_peer`.
 - **Fixed** a kubelet line with a number of more than 19 digits, or an exponent of more than 5 digits, overflowed Nim's float parser; such a line is now not trusted and dropped (no kubelet writes one). Found by `fuzz_kubelet` with the `undefined` sanitizer.
 - **Added** four more libFuzzer targets (the kubelet text, the label selector, the path of a request, a peer's repair answer) beside the block codec ([docs/fuzzing.md](docs/fuzzing.md)).
 - **Added** coverage-guided fuzzing with ClusterFuzzLite in CI: a libFuzzer target for the block codec (`fuzz/fuzz_codec.nim`, built by `tools/fuzz.py`), a short run on a pull request and an hour-long run twice a day ([docs/fuzzing.md](docs/fuzzing.md)). This changes no released file.
+
 ## 0.3.5 - 2026-12-17
 
 No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.4 (unchanged). `tools/deps_check.py` was run on 2026-12-17: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0 (newer releases exist: zstd 1.6.0, Nim 2.4.4); the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-17.
