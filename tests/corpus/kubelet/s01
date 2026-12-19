@@ -1,0 +1,1 @@
+container_memory_working_set_bytes{container="c",namespace="n\"s",pod="p"} 4096

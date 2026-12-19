@@ -1,0 +1,1 @@
+container_fs_writes_bytes_total{container="c",device="/dev/nvme0n1",namespace="ns",pod="p"} 8192 1700000000000

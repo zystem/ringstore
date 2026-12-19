@@ -6,7 +6,7 @@
 ## the bounds and overflow checks on. Results: build/t_fuzz.xml (JUnit).
 
 import std/[os, random, sequtils, streams, strutils, unittest]
-import ringstore/[codec, metricsapi, prom, selector]
+import ringstore/[codec, metricsapi, prom, repair, selector, store]
 
 let junit = newJUnitOutputFormatter(newFileStream("build/t_fuzz.xml", fmWrite))
 addOutputFormatter(junit)
@@ -115,6 +115,52 @@ suite "fuzz":
         discard
       inc files
     check files > 100
+
+  test "found by libFuzzer on 2026-12-17: an empty compressed entry and a very long exponent are refused, not crashes":
+    # fuzz_peer: a peer's empty payload reached zstdDecompress, which read src[0] (IndexDefect, not ValueError).
+    var blocks: Blocks
+    expect ValueError:
+      TableFile(sealed: true, path: "peer", fd: -1).decodeEntry(@[], blocks)
+    # fuzz_kubelet (UndefinedBehaviorSanitizer): parseFloat added the digits of an exponent up in an int.
+    var s: Sample
+    check not parseLine("container_cpu_usage_seconds_total 1e99999999999999999999 1700000000000", s)
+    check not parseLine("container_cpu_usage_seconds_total 1e-9223372036854775800 1", s)
+    # fuzz_kubelet with the `undefined` sanitizer: the same for the digits of the number
+    check not parseLine("container_cpu_usage_seconds_total 12345678901234567890123 1", s)
+    check not parseLine("container_cpu_usage_seconds_total 0.00000000000000000000012 1", s)
+    check parseLine("container_cpu_usage_seconds_total 1234567890123456789 1", s)
+    check parseLine("container_cpu_usage_seconds_total 1.5e3 1", s)
+
+  test "the saved corpora of the other fuzz targets replay (fuzz/fuzz_*.nim)":
+    var files = 0
+    var s: Sample
+    for f in walkFiles("tests/corpus/kubelet/*"):
+      let line = readFile(f)
+      discard parseLine(line, s, false)
+      discard parseLine(line, s, true)
+      inc files
+    for f in walkFiles("tests/corpus/selector/*"):
+      let text = readFile(f)
+      let nl = text.find('\n')
+      try:
+        discard parseSelector(if nl < 0: text else: text[0 ..< nl]).matches(if nl < 0: "" else: text[nl + 1 .. ^1])
+      except ValueError:
+        discard
+      inc files
+    for f in walkFiles("tests/corpus/route/*"):
+      discard parseRoute(readFile(f))
+      inc files
+    for f in walkFiles("tests/corpus/peer/*"):
+      let data = cast[seq[byte]](readFile(f))
+      if data.len == 0: continue
+      var blocks: Blocks
+      try:
+        if data[0] mod 3 == 2: discard hexBytes(readFile(f)[1 .. ^1])
+        else: TableFile(sealed: data[0] mod 3 == 0, path: "peer", fd: -1).decodeEntry(data[1 .. ^1], blocks)
+      except ValueError:
+        discard
+      inc files
+    check files > 80
 
 junit.close()
 quit(if programResult == 0: 0 else: 1)

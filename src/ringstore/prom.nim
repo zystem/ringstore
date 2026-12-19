@@ -80,6 +80,20 @@ proc parseLine*(line: openArray[char], s: var Sample, cadvisor = false): bool =
     inc i                           # }
   while i < line.len and line[i] == ' ': inc i
   if i >= line.len: return false    # a line cut inside its labels, or with no value
+  # Nim's float parser adds the digits up in an integer, so more than 19 digits of the number or more than a few of
+  # its exponent overflow it. A kubelet writes at most 17 significant digits and an exponent of 3 digits (above 999
+  # the value is zero or infinite): a line with more is not trusted.
+  var digits = 0
+  var expDigits = 0
+  var inExp = false
+  var j = i
+  while j < line.len and line[j] != ' ':
+    if line[j] in {'0' .. '9'}:
+      if inExp: inc expDigits
+      else: inc digits
+    elif line[j] in {'e', 'E'}: inExp = true
+    inc j
+  if digits > 19 or expDigits > 5: return false
   let used = parseFloat(line.toOpenArray(i, line.len - 1), s.value)
   if used == 0: return false
   i += used

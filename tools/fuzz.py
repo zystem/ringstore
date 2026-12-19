@@ -32,6 +32,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # name -> (source, corpus folder under tests/corpus)
 TARGETS = {
     "fuzz_codec": ("fuzz/fuzz_codec.nim", "codec"),
+    "fuzz_kubelet": ("fuzz/fuzz_kubelet.nim", "kubelet"),
+    "fuzz_selector": ("fuzz/fuzz_selector.nim", "selector"),
+    "fuzz_route": ("fuzz/fuzz_route.nim", "route"),
+    "fuzz_peer": ("fuzz/fuzz_peer.nim", "peer"),
 }
 
 
@@ -82,7 +86,9 @@ def build_zstd(work: Path, cc: str, cflags: list) -> Path:
     for sub in ("common", "compress", "decompress"):
         for c in sorted((zdir / sub).glob("*.c")):
             o = objs / f"{sub}_{c.stem}.o"
-            run([cc, *cflags, "-DZSTD_DISABLE_ASM", "-DZSTD_MULTITHREAD=0", "-I", zdir,
+            # zstd wraps unsigned integers on purpose (0 - 1 for an unknown size); its own code only is not
+            # checked for that, ours is (docs/fuzzing.md)
+            run([cc, *cflags, "-fno-sanitize=unsigned-integer-overflow", "-DZSTD_DISABLE_ASM", "-DZSTD_MULTITHREAD=0", "-I", zdir,
                  "-I", zdir / "common", "-c", "-o", o, c])
             made.append(o)
     lib.unlink(missing_ok=True)

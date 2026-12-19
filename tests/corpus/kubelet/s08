@@ -1,0 +1,1 @@
+container_memory_rss{container="c",namespace="ns",pod="p"} 123456 1700000000000

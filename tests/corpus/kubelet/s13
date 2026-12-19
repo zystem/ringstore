@@ -1,0 +1,1 @@
+container_pressure_memory_stalled_seconds_total{container="c",namespace="ns",pod="p"} 0.1 1700000000000

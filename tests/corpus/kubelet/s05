@@ -1,0 +1,1 @@
+container_start_time_seconds{container="c",namespace="ns",pod="p"} 1.7e9 1700000000000
