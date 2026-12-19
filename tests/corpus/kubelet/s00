@@ -1,0 +1,1 @@
+container_cpu_usage_seconds_total{container="c",namespace="ns",pod="p"} 12.5 1700000000000

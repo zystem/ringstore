@@ -1,0 +1,1 @@
+container_pressure_io_waiting_seconds_total{container="c",namespace="ns",pod="p"} 0.2 1700000000000

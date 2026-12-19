@@ -50,6 +50,7 @@ proc zstdCompress*(src: openArray[byte], level = 3): seq[byte] =
   result.setLen(int(n))
 
 proc zstdDecompress*(src: openArray[byte], maxLen: int): seq[byte] =
+  if src.len == 0: raise newException(ValueError, "zstd: empty block")   # a peer can send one; src[0] would be out of range
   if dctx == nil: dctx = ZSTD_createDCtx()
   result = newSeq[byte](maxLen)
   let n = ZSTD_decompressDCtx(dctx, result[0].addr, csize_t(result.len),

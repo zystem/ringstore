@@ -1,0 +1,1 @@
+container_cpu_cfs_throttled_seconds_total{container="c",namespace="ns",pod="p"} 0.5 1700000000000

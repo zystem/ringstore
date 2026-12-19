@@ -1,0 +1,1 @@
+container_fs_reads_bytes_total{container="c",device="/dev/sda",namespace="ns",pod="p"} 4096 1700000000000

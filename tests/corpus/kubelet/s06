@@ -1,0 +1,1 @@
+container_cpu_cfs_periods_total{container="c",id="/kubepods/x",namespace="ns",pod="p"} 10 1700000000000
