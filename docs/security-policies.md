@@ -61,7 +61,8 @@ Actions (enforced by GitHub).
 
 ## Findings in the code (SAST)
 
-No static analysis tool for Nim is run yet ([roadmap.md](roadmap.md)). The
+No static analysis tool for Nim is run yet ([roadmap.md](roadmap.md)). CodeQL
+reads the Python tools only ([codeql.md](codeql.md)). For the program the
 compiler's warnings are the check; a change must add no warning
 ([../CONTRIBUTING.md](../CONTRIBUTING.md)).
 

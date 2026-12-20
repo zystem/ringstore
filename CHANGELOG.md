@@ -5,6 +5,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 ## Unreleased
 
 - **Added** the OpenSSF Scorecard workflow (`.github/workflows/scorecard.yml`, [docs/scorecard.md](docs/scorecard.md)). This changes no released file.
+- **Added** CodeQL analysis of the Python tools (`.github/workflows/codeql.yml`, [docs/codeql.md](docs/codeql.md)). The program in Nim is not covered. This changes no released file.
 
 ## 0.3.6 - 2026-12-19
 

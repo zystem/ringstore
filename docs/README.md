@@ -22,6 +22,7 @@ that works), **how-to** (one task), **reference** (complete, dry), **explanation
 | [architecture.md](architecture.md) | explanation | the parts of the program |
 | [fuzzing.md](fuzzing.md) | explanation, with how-to steps | the libFuzzer targets and how CI runs them |
 | [scorecard.md](scorecard.md) | reference | the OpenSSF Scorecard workflow, and the checks that stay below 10 on purpose |
+| [codeql.md](codeql.md) | reference | CodeQL on the Python tools: what it reads and what it does not |
 | [security.md](security.md) | explanation, with requirements | what to expect, the threats, the assurance case |
 | [security-policies.md](security-policies.md) | reference | secrets, findings in dependencies and in the code |
 | [verifying-releases.md](verifying-releases.md) | how-to | check the signature, the hash and the provenance of a release |

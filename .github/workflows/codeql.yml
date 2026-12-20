@@ -1,0 +1,41 @@
+# CodeQL static analysis of the Python tools (tools/*.py). The program is Nim, which CodeQL does not
+# support, so it is not covered (docs/codeql.md). On every pull request, on a push to main, and once a
+# week (new queries appear without a change of the code). A finding is mended, never switched off.
+name: codeql
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 5 * * 3"
+  workflow_dispatch:
+
+permissions: read-all
+
+jobs:
+  analyze:
+    name: codeql (python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      security-events: write   # upload the result to code scanning
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: python
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+          queries: security-and-quality
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:python
