@@ -4,7 +4,7 @@ ringstore holds the CPU and memory use of a cluster, reads the kubelets through 
 
 ## Reporting
 
-- Use GitHub's private vulnerability reporting of this repository (Security → Report a vulnerability).
+- Use GitHub's private vulnerability reporting of this repository: [report a vulnerability](https://github.com/zystem/ringstore/security/advisories/new) (Security → Report a vulnerability).
 - Do not put details of an unfixed problem into a public issue.
 - Say what you saw, on which commit or release, and how to see it again; a failing test is the best report.
 

@@ -34,5 +34,4 @@ scanning, and the threshold of [security-policies.md](security-policies.md) appl
   of them a security weakness: one `py/file-not-closed` (warning, `tools/measure.py`) and three
   `py/unused-import` (notes, `tools/build_check.py`, `tools/coverage.py`, `tools/repro_check.py`). All four are
   mended in the code (a `with` block; the imports removed), not dismissed.
-- **Not run:** the check that code scanning shows no open alert after that change: it happens when the change is
-  merged.
+- **2026-12-20, on `main` after the mend (22c2d85):** the run succeeded, no open CodeQL alert.
