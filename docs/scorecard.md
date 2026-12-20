@@ -35,7 +35,7 @@ These are decisions, not omissions; the score is not raised by a trick.
 | Check | Now | Why, and what to do |
 |---|---|---|
 | `Security-Policy` | 4 | "no linked content found": [SECURITY.md](../SECURITY.md) now links the private reporting form of the repository |
-| `Signed-Releases` | 8 | the five releases have signed files but no provenance file (`<file>.intoto.jsonl`); the next release adds it to the release assets (not done yet) |
+| `Signed-Releases` | 8 | the five releases have signed files but no provenance file (`<file>.intoto.jsonl`); `tools/attach_provenance.py` adds it from the next release (written, **not run** on a release) |
 | `SAST` | 7 | CodeQL ([codeql.md](codeql.md)) found, but only 4 of the last 30 commits were checked; it runs on every pull request and push, so the share rises with new commits. It reads the Python tools only, not the Nim program |
 | `CII-Best-Practices` | 5 | the badge is Passing; Silver is blocked by `bus_factor`, `crypto_algorithm_agility` and `test_invocation` ([the badge](https://www.bestpractices.dev/projects/17991)) |
 

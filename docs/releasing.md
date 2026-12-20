@@ -45,7 +45,10 @@ were made on 2026-12-11.**
    - signs the image, the chart and each file with cosign (keyless), and makes
      the GitHub release with the files and the `*.sigstore.json` bundles;
    - the next steps make build provenance attestations for the binary, the
-     chart and the image.
+     chart and the image, and `tools/attach_provenance.py` adds the bundle of
+     the binary and of the chart to the release as `<file>.intoto.jsonl`
+     (11 assets from the first release made with this step; the releases
+     before it have 9).
 4. **Make both packages public once**: a package that GitHub creates is
    private. In the repository's packages (`ringstore` and `charts/ringstore`)
    set the visibility to public; until then `helm` and a cluster cannot pull

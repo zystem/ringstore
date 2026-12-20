@@ -37,15 +37,28 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -I tools/release.py --version "${GITHUB_REF_NAME}"
-      - name: Provenance of the files
+      - name: Provenance of the binary
+        id: attest_binary
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            build/dist/ringstore-linux-amd64
-            build/dist/ringstore-*.tgz
+          subject-path: build/dist/ringstore-linux-amd64
+      - name: Provenance of the chart
+        id: attest_chart
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: build/dist/ringstore-*.tgz
       - name: Provenance of the image
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/ringstore
           subject-digest: ${{ steps.publish.outputs.image_digest }}
           push-to-registry: true
+      - name: Provenance files into the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BINARY_BUNDLE: ${{ steps.attest_binary.outputs.bundle-path }}
+          CHART_BUNDLE: ${{ steps.attest_chart.outputs.bundle-path }}
+        run: >-
+          python3 -I tools/attach_provenance.py --tag "$GITHUB_REF_NAME"
+          --bundle "$BINARY_BUNDLE" --file ringstore-linux-amd64
+          --bundle "$CHART_BUNDLE" --file 'ringstore-{version}.tgz'
