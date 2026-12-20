@@ -9,7 +9,6 @@ STRICT_WARNINGS is one the compiler knows (an unknown name is only a warning of 
 CFLAGS really reaches the C compiler (a program that needs a define from CFLAGS builds only with it).
 """
 import argparse
-import os
 import subprocess
 import sys
 import tempfile

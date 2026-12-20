@@ -10,7 +10,6 @@ same source. Writes build/repro_check.xml (JUnit; the exit code and the XML are 
 """
 import argparse
 import hashlib
-import shutil
 import subprocess
 import sys
 import tempfile
