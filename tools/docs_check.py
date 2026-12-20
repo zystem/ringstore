@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 # options of other programs that the docs name
-OTHER = {"install-nim", "nim-bearssl", "musl", "binary", "seconds", "corpus", "crashes", "junit", "demo", "set", "context", "dry-run", "out",
+OTHER = {"install-nim", "nim-bearssl", "musl", "binary", "seconds", "corpus", "crashes", "cache", "junit", "demo", "set", "context", "dry-run", "out",
          "log", "duration", "memory", "cpu-quota", "interval", "from-file", "namespace", "version", "wait",
          "timeout", "show-only", "kube-context", "create-namespace", "port", "address", "output", "all",
          "type", "name", "cert", "key", "subject", "option", "mm", "no-push", "dry-run", "style", "warning", "asan", "as", "group", "clusterrole", "reuse-values", "user", "min", "warningAsError"}
