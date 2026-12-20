@@ -9,7 +9,7 @@
 - **Cryptography**: no primitive of our own; TLS is BearSSL ([docs/security.md](docs/security.md)).
 - **Commits**: a short subject saying what changed and why; [CHANGELOG.md](CHANGELOG.md) is kept for user-visible changes. A pull request is a small change that does one thing.
 - **Conduct**: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). **Governance and roles**: [GOVERNANCE.md](GOVERNANCE.md). **Roadmap**: [docs/roadmap.md](docs/roadmap.md).
-- **Sign-off (DCO)**: every commit carries a `Signed-off-by: Name <email>` line (`git commit -s`), which says that you have the right to submit the work under the project's license, as in [DCO.md](DCO.md). `.github/workflows/dco.yml` checks every commit of a pull request (bots are exempt); a commit without the line fails it.
+- **Sign-off (DCO)**: every commit carries a `Signed-off-by: Name <email>` line (`git commit -s`), which says that you have the right to submit the work under the project's license, as in [DCO.md](DCO.md). `.github/workflows/dco.yml` (the shared workflow of zystem/ci) checks every commit of a pull request (bots are exempt); a commit without the line fails it.
 - **License**: by contributing you agree that your work is under the MIT license of the project.
 
 ## When and how the tests run

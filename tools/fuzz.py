@@ -73,9 +73,12 @@ def find_nim(args) -> str:
     if args.install_nim:
         return str(load_ci().install_nim(Path(args.install_nim)))
     found = shutil.which("nim")
-    if not found:
-        sys.exit("fuzz: no nim on PATH (use --nim PATH or --install-nim DIR)")
-    return found
+    if found:
+        return found
+    # a runner with clang and python3 only (the short run of a pull request): the pinned Nim, checked by
+    # its SHA-256, goes into --cache (a folder that may be wiped), or into build/ without it
+    dest = Path(args.cache).resolve() / "nim" if getattr(args, "cache", None) else ROOT / "build" / "nim"
+    return str(load_ci().install_nim(dest))
 
 
 def toolchain():

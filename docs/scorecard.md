@@ -6,7 +6,7 @@ result cannot be written, only earned.
 
 ## What runs
 
-[scorecard.yml](../.github/workflows/scorecard.yml) runs `ossf/scorecard-action` (pinned by commit hash) on a push to `main`,
+[scorecard.yml](../.github/workflows/scorecard.yml) calls the shared workflow `scorecard.yml` of [zystem/ci](https://github.com/zystem/ci) (pinned by commit hash), which runs `ossf/scorecard-action`, on a push to `main`,
 when a branch protection rule changes, every Tuesday at 04:43 UTC, and by hand (`workflow_dispatch`). The job has the
 least permissions it needs: `contents: read` and `actions: read`, `security-events: write` for the upload to code
 scanning, `id-token: write` to publish the result. `publish_results: true` publishes the result to the OpenSSF

@@ -56,7 +56,7 @@ zstd. Whether that is acceptable is the maintainer's decision.
 
 | Workflow | When | What |
 |---|---|---|
-| [cflite_pr.yml](../.github/workflows/cflite_pr.yml) | every pull request (a required check of `main`, so no path filter: a skipped required check would block the merge) | builds the targets and fuzzes them 300 s with AddressSanitizer and again with UndefinedBehaviorSanitizer; a crash fails the run |
+| [fuzz_pr.yml](../.github/workflows/fuzz_pr.yml) | every pull request (a required check of `main`, `fuzz / tools/fuzz.py`, so no path filter: a skipped required check would block the merge) | the shared workflow `fuzz-pr-libfuzzer.yml` of [zystem/ci](https://github.com/zystem/ci) (pinned by hash) runs `tools/fuzz.py` for 300 s on the runner, with address and undefined behaviour sanitizers together, from `tests/corpus`; the JUnit file is read, a crash or a target under 90 % of its time fails the run; the pinned Nim and zstd are fetched in the run (no cache folder until zystem/ci v0.1.2) |
 | [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | 03:29 and 15:29 UTC every day, and by hand | the same for 3 600 s |
 
 The targets are built in the image of
@@ -117,7 +117,7 @@ they go to the scheduled workflow above.
   example 2 145 636 runs of `fuzz_codec` and 4 674 569 of `fuzz_peer` with
   `address`, 3 993 981 and 7 814 565 with `undefined`). Before the fixes the
   `undefined` runs of `fuzz_kubelet` and `fuzz_peer` stopped on the faults above.
-- **The first run of `cflite_pr` on GitHub (2026-12-17, run 50161840602),
+- **The first run of the earlier `cflite_pr` workflow (ClusterFuzzLite, removed 2026-12-21) on GitHub (2026-12-17, run 50161840602),
   with the block codec alone:** both sanitizers, 300 s, success. The action did
   not find a corpus artifact (`cifuzz-corpus-fuzz_codec`) and started from the
   seeds.
