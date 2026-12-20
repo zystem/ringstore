@@ -78,7 +78,7 @@ the pinned one, checked by its SHA-256).
 
 ```bash
 python3 -I tools/fuzz.py --seconds 50 --corpus build/fuzz-corpus --crashes build/fuzz-crashes \
-  --junit build/fuzz.xml --install-nim build/nim
+  --cache build/fuzz-cache --junit build/fuzz.xml --install-nim build/nim
 ```
 
 This is the one entry point every runner calls (Buildbot, and CiNim later). It builds the five
@@ -88,17 +88,19 @@ targets, divides the seconds among them, and for each target `DIR/<target>/`:
 |---|---|
 | `--corpus DIR` | outlives the run; an empty folder is seeded from `tests/corpus/<kind>`; at the end it is merged (`-merge=1`) so that it does not grow without end |
 | `--crashes DIR` | saved crashes are replayed first with the regression corpus; a new failing input is written here and must become a regression test |
+| `--cache DIR` | optional; a folder the runner gives, which outlives the run but may be wiped at any time: the pinned zstd source, `libzstd.a`, the Nim cache and the temporary folder of the corpus merge go here and nowhere else, never into `--corpus`; without it they go to `build/` in the checkout. A wiped cache only makes the next run slower |
 | `--junit FILE` | one case per target with `seconds_requested`, `seconds_measured`, `execs`, `corpus_files`; a crash is a failure, a target that did not run is an error |
 
 Exit status 0 only when no target failed and each one measured at least 90 % of its seconds
 (`--seconds 0` only replays). Before an AddressSanitizer build it stops when `vm.mmap_rnd_bits` is
-above 28. The run uses no network and no token; the build fetches the pinned zstd source into
-`build/deps` once. `tools/fuzz.py build [--out DIR]` only builds (ClusterFuzzLite calls it).
+above 28. The run uses no network and no token; the build fetches the pinned zstd source before the
+fuzzing starts, into `--cache` (`build/deps` without it). `tools/fuzz.py build [--out DIR]` only builds (ClusterFuzzLite calls it).
 
 Run on 2026-12-20 on one machine, 50 s: exit 0, 5 cases with about 10 s each (measured 11.1 to
 11.5 s), 8 523 to 434 777 runs per target, no crash; the JUnit file parsed with an XML parser. A fake
 target that exits with 77 gave a `failure` case and a missing binary an `error` case.
-**Not run:** on Buildbot, with the 90 % rule on a long run, and the merge of a large corpus.
+Run again on 2026-12-20 with `--cache`: exit 0, five cases of about 10 s each; the cache held `zstd`, `fuzz-work` and `merge`, the corpus folder only the five target folders, and nothing was written to `build/deps`.
+**Not run:** a long run with the 90 % rule on Buildbot, and the merge of a large corpus.
 
 Long runs (more than half an hour) are not started on a developer machine:
 they go to the scheduled workflow above.

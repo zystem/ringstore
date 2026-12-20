@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds the libFuzzer targets of fuzz/ and fuzzes them (docs/fuzzing.md).
 
-    python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR --junit FILE [--out DIR] [--nim PATH | --install-nim DIR]
-    python3 -I tools/fuzz.py build [--out DIR] [--nim PATH | --install-nim DIR]
+    python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR [--cache DIR] --junit FILE [--out DIR] [--nim PATH | --install-nim DIR]
+    python3 -I tools/fuzz.py build [--out DIR] [--cache DIR] [--nim PATH | --install-nim DIR]
 
 The first form is the one contract every runner calls (Buildbot, CiNim, a pull
 request): it builds the targets itself and divides N seconds among them.
@@ -11,13 +11,16 @@ request): it builds the targets itself and divides N seconds among them.
                  grow without end.
   --crashes DIR  DIR/<target>/ holds the saved crashes; they and the regression corpus of the
                  repository are replayed first, and each new failing input is written there.
+  --cache DIR    a folder the runner gives, which outlives the run but may be wiped at any time: the zstd
+                 source, libzstd.a, the Nim cache and the temporary folder of the merge go here and nowhere
+                 else (not into --corpus). Without it they go to build/ in the checkout.
   --junit FILE   one test case per target, with the properties seconds_requested,
                  seconds_measured, execs, corpus_files; a crash is a failure, a target that did
                  not run is an error.
 Exit 0 only when no target failed and each one measured at least 90 % of its seconds
 (--seconds 0 only replays). Before an AddressSanitizer build it stops when vm.mmap_rnd_bits is
 above 28. The run itself uses no network and no token; the build fetches the pinned zstd source
-(tools/fetch_zstd.py) once into build/deps.
+(tools/fetch_zstd.py) before the fuzzing starts, into --cache (build/deps without it).
 
 The second form only builds (one binary per target in --out, default build/fuzz, with a seed
 corpus zip next to it). Inside ClusterFuzzLite (.clusterfuzzlite/build.sh) the compiler and the
@@ -87,11 +90,11 @@ def toolchain():
     return cc, cflags, sanitizers + engine
 
 
-def build_zstd(work: Path, cc: str, cflags: list) -> Path:
+def build_zstd(work: Path, cc: str, cflags: list, zsrc: Path) -> Path:
     """libzstd.a from the pinned source, with the same flags as the targets (it is linked in, no shared library)."""
     lib = work / "libzstd.a"
-    run([sys.executable, "-I", ROOT / "tools" / "fetch_zstd.py"])
-    zdir = ROOT / "build" / "deps" / "zstd" / "lib"
+    run([sys.executable, "-I", ROOT / "tools" / "fetch_zstd.py", "--dest", zsrc])
+    zdir = zsrc / "lib"
     objs = work / "zstd-obj"
     objs.mkdir(parents=True, exist_ok=True)
     made = []
@@ -119,11 +122,14 @@ def seed_zip(name: str, folder: str, out: Path) -> int:
 def cmd_build(args) -> int:
     out = Path(args.out or os.environ.get("OUT") or ROOT / "build" / "fuzz").resolve()
     out.mkdir(parents=True, exist_ok=True)
-    work = Path(os.environ.get("WORK") or ROOT / "build" / "fuzz-work").resolve()   # not in OUT: it holds only the targets
+    cache = Path(args.cache).resolve() if getattr(args, "cache", None) else None
+    # the zstd source and the work folder are caches: under --cache when the runner gives one; not in OUT (only the targets)
+    work = Path(os.environ.get("WORK") or (cache / "fuzz-work" if cache else ROOT / "build" / "fuzz-work")).resolve()
+    zsrc = cache / "zstd" if cache else ROOT / "build" / "deps" / "zstd"
     work.mkdir(parents=True, exist_ok=True)
     nim = find_nim(args)
     cc, cflags, link = toolchain()
-    lib = build_zstd(work, cc, cflags)
+    lib = build_zstd(work, cc, cflags, zsrc)
     for name, (src, folder) in TARGETS.items():
         cmd = [nim, "c", "--hints:off", "--cc:clang", f"--clang.exe:{cc}", f"--clang.linkerexe:{cc}",
                "-d:release", "--mm:orc", "-d:useMalloc", "-d:zstdStatic", "--noMain:on",
@@ -173,7 +179,7 @@ def files_in(d: Path) -> list:
     return sorted(p for p in d.rglob("*") if p.is_file()) if d.is_dir() else []
 
 
-def fuzz_target(name: str, folder: str, binary: Path, seconds: int, corpus: Path, crashes: Path) -> dict:
+def fuzz_target(name: str, folder: str, binary: Path, seconds: int, corpus: Path, crashes: Path, scratch: Path) -> dict:
     """Replays, fuzzes and merges one target; the dict is its JUnit case."""
     res = {"name": name, "seconds_requested": seconds, "seconds_measured": 0.0, "execs": 0,
            "corpus_files": 0, "failure": "", "error": ""}
@@ -204,13 +210,13 @@ def fuzz_target(name: str, folder: str, binary: Path, seconds: int, corpus: Path
             res["error"] = f"measured {spent:.0f} s of {seconds} s (less than {MIN_SHARE:.0%})"
         # merge the corpus so that it does not grow without end (a run that crashed keeps it as it is)
         if not res["failure"] and files_in(cdir):
-            merged = corpus / f".{name}.merge"
+            merged = scratch / f"{name}.merge"       # not in the corpus folder: it holds the corpus only
             shutil.rmtree(merged, ignore_errors=True)
             merged.mkdir(parents=True)
             rc, _, _ = libfuzzer(binary, ["-merge=1", merged, cdir])
             if rc == 0 and files_in(merged):
                 shutil.rmtree(cdir)
-                merged.rename(cdir)
+                shutil.move(merged, cdir)
             else:
                 shutil.rmtree(merged, ignore_errors=True)
                 res["error"] = res["error"] or f"merge of the corpus: exit status {rc}"
@@ -246,8 +252,11 @@ def cmd_fuzz(args) -> int:
     out = Path(args.out or ROOT / "build" / "fuzz").resolve()
     args.out = str(out)
     cmd_build(args)
+    scratch = Path(args.cache).resolve() / "merge" if args.cache else ROOT / "build" / "fuzz-merge"
+    scratch.mkdir(parents=True, exist_ok=True)
     each = args.seconds // len(TARGETS)
-    cases = [fuzz_target(name, folder, out / name, each, corpus, crashes) for name, (_, folder) in TARGETS.items()]
+    cases = [fuzz_target(name, folder, out / name, each, corpus, crashes, scratch)
+             for name, (_, folder) in TARGETS.items()]
     write_junit(Path(args.junit), cases)
     bad = [c["name"] for c in cases if c["failure"] or c["error"]]
     for c in cases:
@@ -261,6 +270,7 @@ def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "build":
         ap = argparse.ArgumentParser(prog="fuzz.py build")
         ap.add_argument("--out")
+        ap.add_argument("--cache")
         ap.add_argument("--nim")
         ap.add_argument("--install-nim", metavar="DIR")
         return cmd_build(ap.parse_args(sys.argv[2:]))
@@ -268,6 +278,7 @@ def main() -> int:
     ap.add_argument("--seconds", type=int, required=True, help="seconds for all targets together (0 only replays)")
     ap.add_argument("--corpus", required=True, help="folder that outlives the run, DIR/<target>/")
     ap.add_argument("--crashes", required=True, help="folder for the failing inputs, DIR/<target>/")
+    ap.add_argument("--cache", help="folder that outlives the run but may be wiped: dependencies and build caches")
     ap.add_argument("--junit", required=True, help="JUnit XML file to write")
     ap.add_argument("--out", help="where the binaries go (default build/fuzz)")
     ap.add_argument("--nim")

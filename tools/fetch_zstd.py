@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Downloads the zstd source release into build/deps/zstd and checks its SHA-256.
+"""Downloads the zstd source release into build/deps/zstd (or into --dest DIR) and checks its SHA-256.
 
 Only the standard library is used (urllib, hashlib, tarfile, pathlib).
 The pinned hash is the one the release publishes next to the archive
 (zstd-1.5.7.tar.gz.sha256 on the release page of github.com/facebook/zstd).
 """
+import argparse
 import hashlib
 import sys
 import tarfile
@@ -20,6 +21,12 @@ dest = root / "build" / "deps" / "zstd"
 
 
 def main() -> int:
+    global dest
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--dest", help="where the source goes (default build/deps/zstd)")
+    args = ap.parse_args()
+    if args.dest:
+        dest = Path(args.dest).resolve()
     if (dest / "lib" / "zstd.h").is_file():
         print(f"zstd {VERSION} is already in {dest}")
         return 0
