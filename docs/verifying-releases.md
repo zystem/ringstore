@@ -62,6 +62,12 @@ gh attestation verify ringstore-linux-amd64 -R zystem/ringstore
 gh attestation verify oci://ghcr.io/zystem/ringstore:X.Y.Z -R zystem/ringstore
 ```
 
+From the release after 0.3.6 the provenance is also a file of the release, next to the file it
+describes (`ringstore-linux-amd64.intoto.jsonl`, `ringstore-X.Y.Z.tgz.intoto.jsonl`), so it can be
+checked without the network lookup of GitHub: `gh attestation verify ringstore-linux-amd64 -R
+zystem/ringstore --bundle ringstore-linux-amd64.intoto.jsonl`. **Not run:** no release has these files
+yet.
+
 The SBOM and the VEX document carry the cosign signature only, no provenance
 attestation; `gh attestation verify` on them says "Not Found", as expected. A
 downloaded binary has no execute bit: `chmod +x ringstore-linux-amd64`.
