@@ -77,22 +77,35 @@ Needs `clang` with the libFuzzer runtime, and Nim (`--install-nim DIR` fetches
 the pinned one, checked by its SHA-256).
 
 ```bash
-python3 -I tools/fuzz.py build --install-nim build/nim
-python3 -I tools/fuzz.py run fuzz_codec --seconds 60
+python3 -I tools/fuzz.py --seconds 50 --corpus build/fuzz-corpus --crashes build/fuzz-crashes \
+  --junit build/fuzz.xml --install-nim build/nim
 ```
 
-`build` prints the compiler lines and `fuzz: fuzz_codec: seed corpus of 298
-files`. `run` prints libFuzzer's lines and its final statistics, and writes
-`build/fuzz_fuzz_codec.xml` (JUnit; the exit status is the verdict).
-`--seconds 0` only replays the saved inputs. A run of 20 s on 2026-12-17 on
-one machine: 365 580 runs, 94 new inputs, no crash.
+This is the one entry point every runner calls (Buildbot, and CiNim later). It builds the five
+targets, divides the seconds among them, and for each target `DIR/<target>/`:
+
+| Option | Meaning |
+|---|---|
+| `--corpus DIR` | outlives the run; an empty folder is seeded from `tests/corpus/<kind>`; at the end it is merged (`-merge=1`) so that it does not grow without end |
+| `--crashes DIR` | saved crashes are replayed first with the regression corpus; a new failing input is written here and must become a regression test |
+| `--junit FILE` | one case per target with `seconds_requested`, `seconds_measured`, `execs`, `corpus_files`; a crash is a failure, a target that did not run is an error |
+
+Exit status 0 only when no target failed and each one measured at least 90 % of its seconds
+(`--seconds 0` only replays). Before an AddressSanitizer build it stops when `vm.mmap_rnd_bits` is
+above 28. The run uses no network and no token; the build fetches the pinned zstd source into
+`build/deps` once. `tools/fuzz.py build [--out DIR]` only builds (ClusterFuzzLite calls it).
+
+Run on 2026-12-20 on one machine, 50 s: exit 0, 5 cases with about 10 s each (measured 11.1 to
+11.5 s), 8 523 to 434 777 runs per target, no crash; the JUnit file parsed with an XML parser. A fake
+target that exits with 77 gave a `failure` case and a missing binary an `error` case.
+**Not run:** on Buildbot, with the 90 % rule on a long run, and the merge of a large corpus.
 
 Long runs (more than half an hour) are not started on a developer machine:
 they go to the scheduled workflow above.
 
 ## What was run
 
-- **2026-12-17, on a developer machine:** `tools/fuzz.py build` and `run` for
+- **2026-12-17, on a developer machine:** `tools/fuzz.py build` and the earlier `run` for
   each target, 40 s each, with `UBSAN_OPTIONS=halt_on_error=1`: no crash. The
   first runs of the new targets found the two faults above.
 - **2026-12-17 and 2026-12-18, in the ClusterFuzzLite image** (`docker build`
