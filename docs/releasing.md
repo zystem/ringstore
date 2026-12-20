@@ -79,6 +79,8 @@ image. The packages were public at once (the chart pulled with no login). The
 checks of [verifying-releases.md](verifying-releases.md) were then run on the
 assets; the result is in that page. `tools/release.py --no-push` had been run
 before on a developer machine.
+**2026-12-19, the release 0.3.6** (tag `v0.3.6` on `feb1afa`, the merge of the release PR, signed with the same key): the workflow ran once and succeeded (run 50542373783, 3 min 23 s), 9 assets; [verifying-releases.md](verifying-releases.md) was run on them. The packages were already public. The change: two fixes found by the new fuzz targets (an empty compressed payload in a peer's answer; a kubelet line with a very long number). The release PR showed that a required check with a path filter is never reported on a pull request that touches no such path and blocks the merge: `cflite_pr.yml` now has no path filter.
+
 **2026-12-17, the release 0.3.5** (tag `v0.3.5` on `09fe964`, the merge of the release PR, signed with the same key): the workflow ran once and succeeded (run 50116695763), 9 assets; [verifying-releases.md](verifying-releases.md) was run on them. The packages were already public. The change: two fields of the stats line, `rate_repeated` and `repair_filled_kinds`.
 
 **2026-12-16, the release 0.3.4** (tag `v0.3.4` on `01e5cf6`, the merge of the release PR, signed with the same key): the workflow ran once and succeeded, 9 assets; [verifying-releases.md](verifying-releases.md) was run on them. The packages were already public. Changes: the replica port is served by `--workers` threads and the probe has its own port (`--ready-port`), and the block codec refuses sums that overflow.
