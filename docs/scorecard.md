@@ -21,6 +21,7 @@ These are decisions, not omissions; the score is not raised by a trick.
 | `Code-Review` | one active author: a required approval would block every merge (`OSPS-QA-07.01` is answered Unmet) |
 | `Branch-Protection`, the review part | the same decision; "require branches to be up to date" is also off, so that a merge does not need a rebase after each merge |
 | `Contributors` | the check counts organisations whose people committed; one person wrote the code, and nothing here changes that. The second maintainer has write access ([GOVERNANCE.md](../GOVERNANCE.md)) and has made no commit |
+| `Branch-Protection` (3) | the protection of `main` is a ruleset (deletion, no force push, a pull request, seven required checks, no bypass, as in the other projects), because the token of the workflow cannot read a classic branch protection and the check was -1 until 2026-12-21. What stays below 10 is the decision on reviews and on "up to date" (see above) and the dismissal of stale reviews, which is a setting to look at |
 | `Maintained` | the repository is younger than 90 days; the score rises with time, no change helps |
 
 ## Checks that are not a score
@@ -28,7 +29,6 @@ These are decisions, not omissions; the score is not raised by a trick.
 | Check | Why |
 |---|---|
 | `Packaging` (-1) | looks for a GitHub publishing workflow; the release is published by [release.yml](../.github/workflows/release.yml) as an image, a chart and release files, which the check does not recognise. It is not counted in the score |
-| `Branch-Protection` (-1) | the check could not read the classic branch protection of `main`: the token of the workflow has no right to. A token with that right would be a secret of the repository; it is **not set up**, and the real score of this check is unknown until it is |
 
 ## Checks that will change, and what changes them
 
@@ -53,4 +53,6 @@ These are decisions, not omissions; the score is not raised by a trick.
 | 0 | `Code-Review`, `Maintained`, `Contributors` |
 | -1 | `Packaging`, `Branch-Protection` |
 
-**Not run:** Scorecard after the changes of this page; the `Branch-Protection` check with a token that can read the rules.
+**2026-12-21, after moving the protection of `main` from the classic rule to a ruleset** (run 50691487458 by hand): `Branch-Protection` 3, read from the rules (deletion and force push off, administrators bound, pull request and status checks required; warnings: stale review dismissal off, no approvers, no code owners, no last push approval, branches not required to be up to date). No token was needed. The `branch_protection_rule` trigger of the workflow fires on classic rules only, so a change of the ruleset is read by the next push or the weekly run.
+
+**Not run:** Scorecard after the `.intoto.jsonl` change on a real release.
