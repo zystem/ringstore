@@ -1,0 +1,5 @@
+# CodeQL looks at the Python tools only: the program itself is Nim, which CodeQL does not read
+# (docs/codeql.md).
+name: ringstore tools
+paths:
+  - tools
