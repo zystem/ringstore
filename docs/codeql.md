@@ -30,5 +30,9 @@ scanning, and the threshold of [security-policies.md](security-policies.md) appl
 
 ## What was run
 
-**Not run.** The workflow and the config have been written and their YAML read. The first run happens with the
-pull request that adds them; its alerts are read in full and written here with the date.
+- **2026-12-20, on `main` after the merge of the workflow (run 50643949077):** success, four open alerts, none
+  of them a security weakness: one `py/file-not-closed` (warning, `tools/measure.py`) and three
+  `py/unused-import` (notes, `tools/build_check.py`, `tools/coverage.py`, `tools/repro_check.py`). All four are
+  mended in the code (a `with` block; the imports removed), not dismissed.
+- **Not run:** the check that code scanning shows no open alert after that change: it happens when the change is
+  merged.

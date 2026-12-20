@@ -133,7 +133,8 @@ def main():
     thr_ok = periods == 0 or throttled <= periods / 100.0
     cases.append(("cpu_budget", avg_m <= quota * 1000 and thr_ok,
                   "avg %.2f m (limit %.0f m), throttled %d of %d periods" % (avg_m, quota * 1000, throttled, periods)))
-    stats = [l for l in open(log, errors="replace") if l.startswith("stats ")]
+    with open(log, errors="replace") as logfile:
+        stats = [l for l in logfile if l.startswith("stats ")]
     if stats:
         fields = dict(re.findall(r"(\w+)=(\S+)", stats[-1]))
         for k in ("rss_kib", "hwm_kib", "series", "samples", "late", "errors", "write_errors",

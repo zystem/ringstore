@@ -14,7 +14,6 @@ MIN"; the exit code and the XML are the verdict). Needs gcc and gcov.
 import argparse
 import gzip
 import json
-import os
 import shutil
 import subprocess
 import sys
