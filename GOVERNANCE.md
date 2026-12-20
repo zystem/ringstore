@@ -7,10 +7,10 @@ ringstore is a small project run by two maintainers. This file says how it is ru
 | Member | Role | Access to sensitive resources |
 |---|---|---|
 | `zystem` (the owner of the repository) | maintainer: decides, reviews and merges, makes releases, answers security reports, holds the settings of the repository (branch protection, security settings, Dependabot), the container and chart packages and the badge entry | admin of the repository and of the packages; the CI holds no long-lived secrets of its own (the release uses the token of its run, see [docs/releasing.md](docs/releasing.md)) |
-| `Juliesergienko` (collaborator, invited 2026-12-11) | second maintainer: reviews and merges pull requests, triages and closes issues, makes releases (a tag starts the release workflow) | write access to the repository (the most that a collaborator of a personal repository can have); editor of the badge entry once added |
+| `Juliesergienko` (collaborator, invited 2026-12-11, write access checked on 2026-12-20) | second maintainer: reviews and merges pull requests, triages and closes issues, makes releases (a tag starts the release workflow) | write access to the repository (the most that a collaborator of a personal repository can have); **not yet** an editor of the badge entry |
 | contributors | anyone who sends a pull request or an issue | none |
 
-This is the complete list of members with access to sensitive resources; it is changed in this file when a permission is granted or removed. **The invitation of the second maintainer was sent on 2026-12-11 and is not yet accepted**: until it is, the project has one maintainer and this file describes what happens after acceptance.
+This is the complete list of members with access to sensitive resources; it is changed in this file when a permission is granted or removed. The second maintainer has write access (`gh api repos/zystem/ringstore/collaborators` on 2026-12-20 lists `Juliesergienko` with push rights). **She has made no commit so far**: nearly all the code is written by the owner, so the bus factor is not claimed (the badge answers it Unmet), while continuity of the tasks below is.
 
 ## How the project is run
 
@@ -23,13 +23,13 @@ This is the complete list of members with access to sensitive resources; it is c
 
 ## If one maintainer cannot go on
 
-The project must be able to create and close issues, accept changes and release a version within a week of the loss of either maintainer (once the second one has accepted). What each one needs:
+The project must be able to create and close issues, accept changes and release a version within a week of the loss of either maintainer. What each one needs:
 
 | Task | What it needs | Who can do it |
 |---|---|---|
 | create and close issues, label and answer | write access | either |
 | review and merge a pull request | write access; the checks pass | either |
-| make a release | write access to push a tag; the steps in [docs/releasing.md](docs/releasing.md); the workflow publishes with the token of the run | either |
+| make a release | write access to push a tag; the steps in [docs/releasing.md](docs/releasing.md); the workflow publishes with the token of the run | either; the tag is signed with the key of whoever makes it, and only the owner's public key is listed in [docs/verifying-releases.md](docs/verifying-releases.md), so the key of the second maintainer must be added there first |
 | update the dependencies | Dependabot opens the pull requests for the workflows; the pinned Nim libraries are changed by hand ([docs/security.md](docs/security.md)) | either |
 | change the settings, the packages, give or take access | admin | the owner only (a personal repository has no role between write and owner) |
 | read private vulnerability reports | admin | the owner only; see [SECURITY.md](SECURITY.md) for what is done when the owner is away |
