@@ -4,6 +4,8 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Added** the OpenSSF Scorecard workflow (`.github/workflows/scorecard.yml`, [docs/scorecard.md](docs/scorecard.md)). This changes no released file.
+
 ## 0.3.6 - 2026-12-19
 
 No publicly known vulnerability is fixed in this release. The pinned dependencies are those of 0.3.5 (unchanged). `tools/deps_check.py` was run on 2026-12-19: no CVE in the NVD for zstd 1.5.7 or Nim 2.4.0 (newer releases exist: zstd 1.6.0, Nim 2.4.4); the notices of nim-bearssl were last read by hand on 2026-12-13 and **not read again** on 2026-12-19.
