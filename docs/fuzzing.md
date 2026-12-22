@@ -56,7 +56,7 @@ zstd. Whether that is acceptable is the maintainer's decision.
 
 | Workflow | When | What |
 |---|---|---|
-| [fuzz_pr.yml](../.github/workflows/fuzz_pr.yml) | every pull request (a required check of `main`, `fuzz / tools/fuzz.py`, so no path filter: a skipped required check would block the merge) | the shared workflow `fuzz-pr-libfuzzer.yml` of [zystem/ci](https://github.com/zystem/ci) (pinned by hash) runs `tools/fuzz.py` for 300 s on the runner, with address and undefined behaviour sanitizers together, from `tests/corpus`; the JUnit file is read, a crash or a target under 90 % of its time fails the run; the pinned Nim and zstd are fetched in the run (no cache folder until zystem/ci v0.1.2) |
+| [fuzz_pr.yml](../.github/workflows/fuzz_pr.yml) | every pull request (a required check of `main`, `fuzz / tools/fuzz.py`, so no path filter: a skipped required check would block the merge) | the shared workflow `fuzz-pr-libfuzzer.yml` of [zystem/ci](https://github.com/zystem/ci) (pinned by hash) runs `tools/fuzz.py` for 300 s on the runner, with address and undefined behaviour sanitizers together, from `tests/corpus`; the JUnit file is read, a crash or a target under 90 % of its time fails the run; the pinned Nim and zstd go into a cache folder (`--cache`, kept with actions/cache, keyed on `tools/ci.py` and `tools/fetch_zstd.py`; a cold cache only slows the run) |
 | [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | 03:29 and 15:29 UTC every day, and by hand | the same for 3 600 s |
 
 The targets are built in the image of
