@@ -1,4 +1,6 @@
-# Every commit of a pull request carries a Signed-off-by line (DCO.md, tools/dco_check.py). Not a required check.
+# Every commit of a pull request must carry a "Signed-off-by:" line (git commit -s): the Developer
+# Certificate of Origin (DCO.md); bots are exempt. The check is the shared workflow of zystem/ci; its job is
+# named "Signed-off-by", so the required check of the ruleset is "dco / Signed-off-by".
 name: dco
 
 on:
@@ -9,12 +11,4 @@ permissions:
 
 jobs:
   dco:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Check the sign-off of every commit
-        run: python3 -I tools/dco_check.py "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+    uses: zystem/ci/.github/workflows/dco.yml@39804df978e2027b9e4b13363166f47f346b7f17 # v0.1.2
