@@ -65,7 +65,7 @@ TLS with BearSSL (a fork with TLS 1.3, pinned to a commit). The program supports
 | Nim 2.4.0 | SHA-256 in `tools/ci.py` | by hand, when a release of Nim is made; the Nim security notices |
 | nim-bearssl (fork) and BearSSL | a commit in `ringstore.nimble` | by hand, at each release; the fork's own history |
 | zstd 1.5.7 | SHA-256 in `tools/fetch_zstd.py` | by hand, at each release; the zstd release notes |
-| GitHub Actions | a commit SHA in the workflows | Dependabot (`.github/dependabot.yml`) |
+| GitHub Actions | a commit SHA in the workflows | Renovate (`renovate.json`, the shared preset of zystem/renovatebot) |
 
 There is no scanner for the Nim libraries: this is checked by hand before each release, by the rules of [security-policies.md](security-policies.md) (not run yet; there has been no release).
 

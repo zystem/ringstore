@@ -6,6 +6,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 - **Changed** the Scorecard, DCO and short fuzz run of a pull request now call the shared workflows of zystem/ci v0.1.2 (pinned by hash); the ClusterFuzzLite pull request workflow and `tools/dco_check.py` are gone, and the required checks of `main` are `dco / Signed-off-by` and `fuzz / tools/fuzz.py`. `tools/fuzz.py` installs the pinned Nim itself when none is on `PATH`. This changes no released file.
 - **Changed** the long fuzz run is on Buildbot through `tools/fuzz.py` (first run 2026-12-21 passed); the twice-a-day schedule of `cflite_batch.yml` is removed, the workflow stays for a run by hand. This changes no released file.
+- **Changed** dependency updates use Renovate with the shared preset of zystem/renovatebot (`renovate.json`) in place of Dependabot (`.github/dependabot.yml` is removed). The Nim, zstd and nim-bearssl pins stay with `tools/deps_check.py`. This changes no released file.
 - **Added** the OpenSSF Scorecard workflow (`.github/workflows/scorecard.yml`, [docs/scorecard.md](docs/scorecard.md)). This changes no released file.
 - **Added** the provenance of the binary and of the chart as release files (`<file>.intoto.jsonl`, `tools/attach_provenance.py`): the next release has 11 assets, not 9. This changes the release, no program file.
 - **Added** CodeQL analysis of the Python tools (`.github/workflows/codeql.yml`, [docs/codeql.md](docs/codeql.md)). The program in Nim is not covered. This changes no released file.
