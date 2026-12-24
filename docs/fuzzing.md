@@ -57,7 +57,7 @@ zstd. Whether that is acceptable is the maintainer's decision.
 | Workflow | When | What |
 |---|---|---|
 | [fuzz_pr.yml](../.github/workflows/fuzz_pr.yml) | every pull request (a required check of `main`, `fuzz / tools/fuzz.py`, so no path filter: a skipped required check would block the merge) | the shared workflow `fuzz-pr-libfuzzer.yml` of [zystem/ci](https://github.com/zystem/ci) (pinned by hash) runs `tools/fuzz.py` for 300 s on the runner, with address and undefined behaviour sanitizers together, from `tests/corpus`; the JUnit file is read, a crash or a target under 90 % of its time fails the run; the pinned Nim and zstd go into a cache folder (`--cache`, kept with actions/cache, keyed on `tools/ci.py` and `tools/fetch_zstd.py`; a cold cache only slows the run) |
-| [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | 03:29 and 15:29 UTC every day, and by hand | the same for 3 600 s |
+| [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | by hand only (the schedule of 03:29 and 15:29 UTC was removed on 2026-12-23) | the same for 3 600 s, from `tests/corpus`, nothing kept; the regular long run is on Buildbot, below |
 
 The targets are built in the image of
 [.clusterfuzzlite/Dockerfile](../.clusterfuzzlite/Dockerfile) (the OSS-Fuzz
@@ -65,11 +65,14 @@ The targets are built in the image of
 that calls `tools/fuzz.py build`, which builds `libzstd.a` from the pinned
 source, builds each target with Nim and clang, and writes the seed corpus zip.
 
-**No corpus is kept between runs.** ClusterFuzzLite keeps the corpus in a
-separate storage repository, and none is set up, so every run starts from
-`tests/corpus`. A long run therefore finds what one hour from the seeds finds.
-A storage repository (and the `prune` and `coverage` modes) is a decision for
-the maintainer, not done.
+**The regular long run is on Buildbot** (the maintainer's own runner), through the
+same `tools/fuzz.py` with `--corpus`, `--crashes`, `--cache` and `--junit` (see "By hand"): 3 600 s for the
+five targets together, with a corpus on the runner's volume that outlives the run. **Run on 2026-12-21
+(first run, build 1, 02:13 to 03:16 UTC):** exit 0, five cases of 721 s each (requested 720), no failure and
+no file in the crashes folder, 51 409 867 runs, 1 493 corpus files after the merge; the JUnit file was read
+with an XML parser. **Not run:** a second run (that the corpus grows between runs), and a run after the
+cache folder was wiped. Inputs the Buildbot run finds are copied into `tests/corpus` by a reviewed pull request.
+The ClusterFuzzLite batch above keeps no corpus (it has no storage repository), so it is only a manual extra.
 
 ## By hand
 
@@ -100,10 +103,10 @@ Run on 2026-12-20 on one machine, 50 s: exit 0, 5 cases with about 10 s each (me
 11.5 s), 8 523 to 434 777 runs per target, no crash; the JUnit file parsed with an XML parser. A fake
 target that exits with 77 gave a `failure` case and a missing binary an `error` case.
 Run again on 2026-12-20 with `--cache`: exit 0, five cases of about 10 s each; the cache held `zstd`, `fuzz-work` and `merge`, the corpus folder only the five target folders, and nothing was written to `build/deps`.
-**Not run:** a long run with the 90 % rule on Buildbot, and the merge of a large corpus.
+**Not run:** the merge of a large corpus, and a run on Buildbot after the cache folder was wiped.
 
 Long runs (more than half an hour) are not started on a developer machine:
-they go to the scheduled workflow above.
+they go to Buildbot (above).
 
 ## What was run
 

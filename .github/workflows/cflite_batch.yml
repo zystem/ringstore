@@ -1,11 +1,10 @@
-# ClusterFuzzLite, the long run: every target for an hour with each sanitizer, twice a day, on GitHub (never
-# on a developer machine). It starts from the corpus in tests/corpus; no corpus is kept between runs (no
-# storage repository is set, docs/fuzzing.md). A crash fails the run.
+# ClusterFuzzLite, a long run by hand only: every target for an hour with each sanitizer, on GitHub (never
+# on a developer machine). It starts from the corpus in tests/corpus; no corpus is kept between runs. The
+# regular long run, with a corpus that is kept, is on Buildbot through tools/fuzz.py (docs/fuzzing.md); the
+# schedule of this workflow was removed on 2026-12-23, after the first run there passed. A crash fails the run.
 name: cflite-batch
 
 on:
-  schedule:
-    - cron: "29 3,15 * * *"
   workflow_dispatch:
 
 permissions:
