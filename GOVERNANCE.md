@@ -6,7 +6,7 @@ ringstore is a small project run by two maintainers. This file says how it is ru
 
 | Member | Role | Access to sensitive resources |
 |---|---|---|
-| `zystem` (the owner of the repository) | maintainer: decides, reviews and merges, makes releases, answers security reports, holds the settings of the repository (branch protection, security settings, Dependabot), the container and chart packages and the badge entry | admin of the repository and of the packages; the CI holds no long-lived secrets of its own (the release uses the token of its run, see [docs/releasing.md](docs/releasing.md)) |
+| `zystem` (the owner of the repository) | maintainer: decides, reviews and merges, makes releases, answers security reports, holds the settings of the repository (branch protection, security settings, the Renovate app), the container and chart packages and the badge entry | admin of the repository and of the packages; the CI holds no long-lived secrets of its own (the release uses the token of its run, see [docs/releasing.md](docs/releasing.md)) |
 | `Juliesergienko` (collaborator, invited 2026-12-11, write access checked on 2026-12-20) | second maintainer: reviews and merges pull requests, triages and closes issues, makes releases (a tag starts the release workflow) | write access to the repository (the most that a collaborator of a personal repository can have); **not yet** an editor of the badge entry |
 | contributors | anyone who sends a pull request or an issue | none |
 
@@ -30,7 +30,7 @@ The project must be able to create and close issues, accept changes and release 
 | create and close issues, label and answer | write access | either |
 | review and merge a pull request | write access; the checks pass | either |
 | make a release | write access to push a tag; the steps in [docs/releasing.md](docs/releasing.md); the workflow publishes with the token of the run | either; the tag is signed with the key of whoever makes it, and only the owner's public key is listed in [docs/verifying-releases.md](docs/verifying-releases.md), so the key of the second maintainer must be added there first |
-| update the dependencies | Dependabot opens the pull requests for the workflows; the pinned Nim libraries are changed by hand ([docs/security.md](docs/security.md)) | either |
+| update the dependencies | Renovate opens the pull requests for the workflows; the pinned Nim libraries are changed by hand ([docs/security.md](docs/security.md)) | either |
 | change the settings, the packages, give or take access | admin | the owner only (a personal repository has no role between write and owner) |
 | read private vulnerability reports | admin | the owner only; see [SECURITY.md](SECURITY.md) for what is done when the owner is away |
 
