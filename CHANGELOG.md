@@ -4,6 +4,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Fixed** `syncDir` dropped the result of `fsync` on the folder after a rename, so a table file could be called written, and the window files it replaces deleted, when the rename was not on the disk. It now returns the result: a failed table write returns false (the inputs stay, the span is sealed again later), and a failed sync after a file is moved aside counts a write error. Found by nim-analyzer. Tested for a good folder, a missing one and procfs; **not run:** a real failing disk.
 - **Changed** the Scorecard, DCO and short fuzz run of a pull request now call the shared workflows of zystem/ci v0.1.2 (pinned by hash); the ClusterFuzzLite pull request workflow and `tools/dco_check.py` are gone, and the required checks of `main` are `dco / Signed-off-by` and `fuzz / tools/fuzz.py`. `tools/fuzz.py` installs the pinned Nim itself when none is on `PATH`. This changes no released file.
 - **Changed** the long fuzz run is on Buildbot through `tools/fuzz.py` (first run 2026-12-21 passed); the twice-a-day schedule of `cflite_batch.yml` is removed, the workflow stays for a run by hand. This changes no released file.
 - **Changed** dependency updates use Renovate with the shared preset of zystem/renovatebot (`renovate.json`) in place of Dependabot (`.github/dependabot.yml` is removed). The Nim, zstd and nim-bearssl pins stay with `tools/deps_check.py`. This changes no released file.
