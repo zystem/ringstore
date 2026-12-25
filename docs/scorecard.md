@@ -34,9 +34,8 @@ These are decisions, not omissions; the score is not raised by a trick.
 
 | Check | Now | Why, and what to do |
 |---|---|---|
-| `Security-Policy` | 4 | "no linked content found": [SECURITY.md](../SECURITY.md) now links the private reporting form of the repository |
 | `Signed-Releases` | 8 | the five releases have signed files but no provenance file (`<file>.intoto.jsonl`); `tools/attach_provenance.py` adds it from the next release (written, **not run** on a release) |
-| `SAST` | 7 | CodeQL ([codeql.md](codeql.md)) found, but only 4 of the last 30 commits were checked; it runs on every pull request and push, so the share rises with new commits. It reads the Python tools only, not the Nim program |
+| `SAST` | 8 | CodeQL ([codeql.md](codeql.md)) found, but not every commit was checked; it runs on every pull request and push, so the share rises with new commits. It reads the Python tools only, not the Nim program |
 | `CII-Best-Practices` | 5 | the badge is Passing; Silver is blocked by `bus_factor`, `crypto_algorithm_agility` and `test_invocation` ([the badge](https://www.bestpractices.dev/projects/17991)) |
 
 ## What was run
@@ -54,5 +53,18 @@ These are decisions, not omissions; the score is not raised by a trick.
 | -1 | `Packaging`, `Branch-Protection` |
 
 **2026-12-21, after moving the protection of `main` from the classic rule to a ruleset** (run 50691487458 by hand): `Branch-Protection` 3, read from the rules (deletion and force push off, administrators bound, pull request and status checks required; warnings: stale review dismissal off, no approvers, no code owners, no last push approval, branches not required to be up to date). No token was needed. The `branch_protection_rule` trigger of the workflow fires on classic rules only, so a change of the ruleset is read by the next push or the weekly run.
+
+**2026-12-24, 16:43 UTC, on `main` (fd30a47), score 7.3**, after the move to the shared workflows of zystem/ci v0.1.2 and to Renovate (read in full, from api.securityscorecards.dev):
+
+| Score | Check |
+|---|---|
+| 10 | `Dependency-Update-Tool` (Renovate, `renovate.json`), `Security-Policy`, `Dangerous-Workflow`, `Token-Permissions`, `Binary-Artifacts`, `Pinned-Dependencies`, `Vulnerabilities`, `License`, `Fuzzing`, `CI-Tests` |
+| 8 | `Signed-Releases`, `SAST` |
+| 5 | `CII-Best-Practices` |
+| 3 | `Branch-Protection` |
+| 0 | `Code-Review`, `Maintained`, `Contributors` |
+| -1 | `Packaging` |
+
+`Security-Policy` went from 4 to 10 (the link in SECURITY.md) and `SAST` from 7 to 8. The first Renovate pull request is expected on Monday 2026-12-28 (before 06:00 UTC); the score of `Dependency-Update-Tool` after it is **not run**.
 
 **Not run:** Scorecard after the `.intoto.jsonl` change on a real release.
