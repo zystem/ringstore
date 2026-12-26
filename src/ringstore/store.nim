@@ -185,11 +185,14 @@ proc finish(w: var FileWriter): bool =
   w.fd = -1
   w.ok
 
-proc syncDir(dir: string) =
+proc syncDir(dir: string): bool =
+  ## Makes a rename or a create in `dir` durable. False when the folder cannot
+  ## be opened or `fsync` fails: the change may then be lost in a crash, and
+  ## the caller must not delete what the change replaces.
   let fd = posix.open(dir.cstring, O_RDONLY)
-  if fd >= 0:
-    discard fsync(fd)
-    discard posix.close(fd)
+  if fd < 0: return false
+  result = fsync(fd) == 0
+  discard posix.close(fd)
 
 # ---------------------------------------------------------------- hashes
 
@@ -617,7 +620,8 @@ proc endTable(t: var TableWriter, tag: string, written: var int64): bool =
     moveFile(t.tmp, t.final)           # rename(2) within one file system
   except OSError:
     return false
-  syncDir(t.final.parentDir)
+  if not syncDir(t.final.parentDir):
+    return false      # the rename may not last: the inputs stay, the span is sealed again later
   true
 
 # ---------------------------------------------------------------- names
@@ -753,7 +757,7 @@ proc quarantine*(s: var Store, path: string) =
   except OSError:
     inc s.writeErrors
     return
-  syncDir(path.parentDir)
+  if not syncDir(path.parentDir): inc s.writeErrors
   inc s.corruptFiles
   s.quarantined.add path
 
