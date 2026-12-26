@@ -4,8 +4,8 @@ JUnit XML files the tests write, read with an XML parser.
 
     python3 -I tools/ci.py [--install-nim DIR] [--nim-bearssl DIR]
 
---install-nim DIR  download Nim NIM_VERSION into DIR (checked against its
-                   SHA-256 below) and use it; without it `nim` from PATH.
+--install-nim DIR  pull Nim NIM_VERSION into DIR from the mirror image (checked against its
+                   digest below) and use it; without it `nim` from PATH.
 --nim-bearssl DIR  a checkout of nim-bearssl to build with; without it the
                    commit pinned in ringstore.nimble is fetched, with its
                    BearSSL submodule, into build/deps/nim-bearssl.
@@ -18,19 +18,23 @@ error or was skipped. Exit status 0 only when every program passed.
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 NIM_VERSION = "2.4.0"
-NIM_SHA256 = "23c1c83d9031c498a2b3ad0bce153b8905710d04eb5922cf8ebd8f9d12125743"
-NIM_URL = f"https://nim-lang.org/download/nim-{NIM_VERSION}-linux_x64.tar.xz"
+# Nim comes from the mirror of the official Docker images of zystem (it does not depend on nim-lang.org, which
+# answered 522 on 2026-12-25): the index of the image, pinned by digest; /opt/nim of its linux/amd64 layers.
+NIM_IMAGE = "zystem/nim-upstream"
+NIM_IMAGE_DIGEST = "sha256:90010b41fe07ef09c9f489062cf04e5b7cbbeeafb03d90058588deab46f2798c"
 BEARSSL_REPO = "https://github.com/zystem/nim-bearssl"
 TEST_TIMEOUT = 600          # seconds per test program
 
@@ -43,25 +47,65 @@ def run(cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
 
 
+def registry_get(path, token, accept, want_digest, out=None):
+    """GET from ghcr.io; the body is checked against `want_digest` (sha256:...). Returns the bytes,
+    or writes them to the file `out` and returns None."""
+    req = urllib.request.Request(f"https://ghcr.io/v2/{NIM_IMAGE}/{path}",
+                                 headers={"User-Agent": "ringstore-ci", "Authorization": "Bearer " + token,
+                                          "Accept": accept})
+    h = hashlib.sha256()
+    chunks = []
+    with urllib.request.urlopen(req, timeout=120) as r:
+        while block := r.read(1 << 20):
+            h.update(block)
+            if out is not None:
+                out.write(block)
+            else:
+                chunks.append(block)
+    got = "sha256:" + h.hexdigest()
+    if got != want_digest:
+        sys.exit(f"ci: ghcr.io/{NIM_IMAGE}/{path}: digest {got}, expected {want_digest}")
+    return None if out is not None else b"".join(chunks)
+
+
 def install_nim(dest: Path) -> Path:
+    """Nim NIM_VERSION into dest/nim-<version>, from the layers of the mirror image (every blob is checked
+    against its digest; only /opt/nim is taken out, with the `data` filter of tarfile)."""
     nim = dest / f"nim-{NIM_VERSION}" / "bin" / "nim"
     if nim.exists():
         return nim
     dest.mkdir(parents=True, exist_ok=True)
-    archive = dest / f"nim-{NIM_VERSION}.tar.xz"
-    print("+ download", NIM_URL, flush=True)
-    # the site answers 403 to Python's default User-Agent
-    req = urllib.request.Request(NIM_URL, headers={"User-Agent": "ringstore-ci"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(archive, "wb") as f:
-        shutil.copyfileobj(r, f)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if digest != NIM_SHA256:
-        sys.exit(f"ci: {NIM_URL}: SHA-256 {digest}, expected {NIM_SHA256}")
-    with tarfile.open(archive) as t:
-        t.extractall(dest, filter="data")
-    archive.unlink()
+    print(f"+ pull ghcr.io/{NIM_IMAGE}@{NIM_IMAGE_DIGEST} (Nim {NIM_VERSION})", flush=True)
+    with urllib.request.urlopen(urllib.request.Request(
+            f"https://ghcr.io/token?scope=repository:{NIM_IMAGE}:pull", headers={"User-Agent": "ringstore-ci"}),
+            timeout=60) as r:
+        token = json.load(r)["token"]
+    index = json.loads(registry_get(f"manifests/{NIM_IMAGE_DIGEST}", token,
+                                    "application/vnd.oci.image.index.v1+json", NIM_IMAGE_DIGEST))
+    entries = [m for m in index["manifests"]
+               if m.get("platform", {}).get("os") == "linux" and m["platform"].get("architecture") == "amd64"]
+    if len(entries) != 1:
+        sys.exit(f"ci: the image index has {len(entries)} linux/amd64 manifests, expected 1")
+    manifest = json.loads(registry_get(f"manifests/{entries[0]['digest']}", token,
+                                       "application/vnd.oci.image.manifest.v1+json", entries[0]["digest"]))
+    stage = Path(tempfile.mkdtemp(prefix="nim-", dir=dest))
+    try:
+        for layer in manifest["layers"]:
+            blob = stage / "layer.tar"
+            with open(blob, "wb") as f:
+                registry_get(f"blobs/{layer['digest']}", token, layer["mediaType"], layer["digest"], out=f)
+            with tarfile.open(blob) as t:
+                members = [m for m in t.getmembers() if m.name.startswith("opt/nim/") or m.name == "opt/nim"]
+                t.extractall(stage / "root", members=members, filter="data")
+            blob.unlink()
+        src = stage / "root" / "opt" / "nim"
+        if not (src / "bin" / "nim").exists():
+            sys.exit("ci: /opt/nim/bin/nim not found in the image")
+        shutil.move(str(src), str(dest / f"nim-{NIM_VERSION}"))
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
     if not nim.exists():
-        sys.exit(f"ci: {nim} not found in the archive")
+        sys.exit(f"ci: {nim} not found after the pull")
     return nim
 
 
