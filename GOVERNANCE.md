@@ -29,7 +29,7 @@ The project must be able to create and close issues, accept changes and release 
 |---|---|---|
 | create and close issues, label and answer | write access | either |
 | review and merge a pull request | write access; the checks pass | either |
-| make a release | write access to push a tag; the steps in [docs/releasing.md](docs/releasing.md); the workflow publishes with the token of the run | either; the tag is signed with the key of whoever makes it, and only the owner's public key is listed in [docs/verifying-releases.md](docs/verifying-releases.md), so the key of the second maintainer must be added there first |
+| make a release | write access to push a tag; the steps in [docs/releasing.md](docs/releasing.md); the workflow publishes with the token of the run | either; the tag is signed with the key of whoever makes it, and the public keys of both maintainers are listed in [docs/allowed_signers](docs/allowed_signers) (see [docs/verifying-releases.md](docs/verifying-releases.md)); no tag has been signed with the second key yet, so its first tag is checked with `git tag -v` before it is relied on |
 | update the dependencies | Renovate opens the pull requests for the workflows; the pinned Nim libraries are changed by hand ([docs/security.md](docs/security.md)) | either |
 | change the settings, the packages, give or take access | admin | the owner only (a personal repository has no role between write and owner) |
 | read private vulnerability reports | admin | the owner only; see [SECURITY.md](SECURITY.md) for what is done when the owner is away |
