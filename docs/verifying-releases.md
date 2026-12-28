@@ -96,7 +96,8 @@ who made the release. The public keys of the maintainers:
 
 Both keys are lines of [allowed_signers](allowed_signers) (the file format of
 `ssh-keygen`). The line of `Juliesergienko` has `*` as the principal, so a tag
-of hers is accepted for any signer name.
+of hers is accepted for any signer name, and `namespaces="git"`, so her key is accepted
+for git signatures only.
 
 To check a tag:
 
