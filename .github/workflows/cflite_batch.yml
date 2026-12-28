@@ -1,7 +1,7 @@
 # ClusterFuzzLite, a long run by hand only: every target for an hour with each sanitizer, on GitHub (never
 # on a developer machine). It starts from the corpus in tests/corpus; no corpus is kept between runs. The
-# regular long run, with a corpus that is kept, is on Buildbot through tools/fuzz.py (docs/fuzzing.md); the
-# schedule of this workflow was removed on 2026-12-23, after the first run there passed. A crash fails the run.
+# regular long run, with a corpus that is kept, is on CiNim through tools/fuzz.py (docs/fuzzing.md); the
+# schedule of this workflow was removed on 2026-12-23, after the first run on the earlier runner passed. A crash fails the run.
 name: cflite-batch
 
 on:

@@ -57,7 +57,7 @@ zstd. Whether that is acceptable is the maintainer's decision.
 | Workflow | When | What |
 |---|---|---|
 | [fuzz_pr.yml](../.github/workflows/fuzz_pr.yml) | every pull request (a required check of `main`, `fuzz / tools/fuzz.py`, so no path filter: a skipped required check would block the merge) | the shared workflow `fuzz-pr-libfuzzer.yml` of [zystem/ci](https://github.com/zystem/ci) (pinned by hash) runs `tools/fuzz.py` for 300 s on the runner, with address and undefined behaviour sanitizers together, from `tests/corpus`; the JUnit file is read, a crash or a target under 90 % of its time fails the run; the pinned Nim and zstd go into a cache folder (`--cache`, kept with actions/cache, keyed on `tools/ci.py` and `tools/fetch_zstd.py`; a cold cache only slows the run) |
-| [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | by hand only (the schedule of 03:29 and 15:29 UTC was removed on 2026-12-23) | the same for 3 600 s, from `tests/corpus`, nothing kept; the regular long run is on Buildbot, below |
+| [cflite_batch.yml](../.github/workflows/cflite_batch.yml) | by hand only (the schedule of 03:29 and 15:29 UTC was removed on 2026-12-23) | the same for 3 600 s, from `tests/corpus`, nothing kept; the regular long run is on CiNim, below |
 
 The targets are built in the image of
 [.clusterfuzzlite/Dockerfile](../.clusterfuzzlite/Dockerfile) (the OSS-Fuzz
@@ -65,13 +65,16 @@ The targets are built in the image of
 that calls `tools/fuzz.py build`, which builds `libzstd.a` from the pinned
 source, builds each target with Nim and clang, and writes the seed corpus zip.
 
-**The regular long run is on Buildbot** (the maintainer's own runner), through the
+**The regular long run is on CiNim** (the maintainer's own CI, trigger `fuzz-ringstore-weekly`), through the
 same `tools/fuzz.py` with `--corpus`, `--crashes`, `--cache` and `--junit` (see "By hand"): 3 600 s for the
-five targets together, with a corpus on the runner's volume that outlives the run. **Run on 2026-12-21
-(first run, build 1, 02:13 to 03:16 UTC):** exit 0, five cases of 721 s each (requested 720), no failure and
-no file in the crashes folder, 51 409 867 runs, 1 493 corpus files after the merge; the JUnit file was read
-with an XML parser. **Not run:** a second run (that the corpus grows between runs), and a run after the
-cache folder was wiped. Inputs the Buildbot run finds are copied into `tests/corpus` by a reviewed pull request.
+five targets together, with a corpus that is kept between runs. **Run on 2026-12-27 on CiNim (run `s1_1k3gd7gcdz8`,
+ended 03:00 UTC), as reported by the CiNim session, not read by me:** OK, five cases of 721 to 722 s each
+(requested 720), no failure, no crash, 63 096 759 runs in all, the corpus restored with 1 493 files and saved with
+1 551; the JUnit file was read with an XML parser. **First run, on the runner used before CiNim (Buildbot, since
+removed from the cluster on 2026-12-27), on 2026-12-21:** exit 0, the same five cases, 51 409 867 runs, 1 493
+corpus files after the merge. A backup of that corpus is kept by the maintainer. **Not run:** a second weekly
+run on CiNim, and a run after the cache folder was wiped. Inputs the run finds are copied into `tests/corpus`
+by a reviewed pull request.
 The ClusterFuzzLite batch above keeps no corpus (it has no storage repository), so it is only a manual extra.
 
 ## By hand
@@ -84,7 +87,7 @@ python3 -I tools/fuzz.py --seconds 50 --corpus build/fuzz-corpus --crashes build
   --cache build/fuzz-cache --junit build/fuzz.xml --install-nim build/nim
 ```
 
-This is the one entry point every runner calls (Buildbot, and CiNim later). It builds the five
+This is the one entry point every runner calls (CiNim, and a pull request). It builds the five
 targets, divides the seconds among them, and for each target `DIR/<target>/`:
 
 | Option | Meaning |
@@ -103,10 +106,10 @@ Run on 2026-12-20 on one machine, 50 s: exit 0, 5 cases with about 10 s each (me
 11.5 s), 8 523 to 434 777 runs per target, no crash; the JUnit file parsed with an XML parser. A fake
 target that exits with 77 gave a `failure` case and a missing binary an `error` case.
 Run again on 2026-12-20 with `--cache`: exit 0, five cases of about 10 s each; the cache held `zstd`, `fuzz-work` and `merge`, the corpus folder only the five target folders, and nothing was written to `build/deps`.
-**Not run:** the merge of a large corpus, and a run on Buildbot after the cache folder was wiped.
+**Not run:** the merge of a large corpus, and a run on CiNim after the cache folder was wiped.
 
 Long runs (more than half an hour) are not started on a developer machine:
-they go to Buildbot (above).
+they go to CiNim (above).
 
 ## What was run
 
