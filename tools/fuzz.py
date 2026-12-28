@@ -4,7 +4,7 @@
     python3 -I tools/fuzz.py --seconds N --corpus DIR --crashes DIR [--cache DIR] --junit FILE [--out DIR] [--nim PATH | --install-nim DIR]
     python3 -I tools/fuzz.py build [--out DIR] [--cache DIR] [--nim PATH | --install-nim DIR]
 
-The first form is the one contract every runner calls (Buildbot, CiNim, a pull
+The first form is the one contract every runner calls (CiNim, a pull
 request): it builds the targets itself and divides N seconds among them.
   --corpus DIR   outlives the run: DIR/<target>/. An empty folder is seeded from
                  tests/corpus/<kind>; at the end it is merged (-merge=1) so that it does not
