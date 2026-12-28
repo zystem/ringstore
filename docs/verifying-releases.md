@@ -85,13 +85,23 @@ who made the release. The public keys of the maintainers:
 
   fingerprint `SHA256:lW4afK66UsIcTD4xXiwz2vutEsLvEYqYk+pTx+MuPHo`; the same key
   is published on https://github.com/zystem.keys.
-- `Juliesergienko`: to be added when they make a release.
+- `Juliesergienko`:
+
+  ```
+  ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB7KC9/qbsWxk9Uhvxkzbp0bP8tr60UZM7a+DdjtddsN
+  ```
+
+  fingerprint `SHA256:CJ6sDaGpNVxXxgfEprcfe2dzmDGtEaJmmhc2vsnVSgU`. No tag has been
+  signed with this key yet.
+
+Both keys are lines of [allowed_signers](allowed_signers) (the file format of
+`ssh-keygen`). The line of `Juliesergienko` has `*` as the principal, so a tag
+of hers is accepted for any signer name.
 
 To check a tag:
 
 ```bash
-echo "10708003+zystem@users.noreply.github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPp5WWSw0xFjlzPEtln90NY8dc7MUvkun/14yTINPM/" > allowed_signers
-git -c gpg.ssh.allowedSignersFile=allowed_signers tag -v vX.Y.Z
+git -c gpg.ssh.allowedSignersFile=docs/allowed_signers tag -v vX.Y.Z
 ```
 
 It prints `Good "git" signature for ... with ED25519 key SHA256:lW4afK66...`.
