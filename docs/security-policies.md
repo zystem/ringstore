@@ -38,7 +38,8 @@ release: it asks the NVD for the CVEs of the pinned zstd and Nim versions (a CVE
 or a query that could not be made turns the run red), prints newer upstream
 releases, and reminds to read the BearSSL notices by hand (it is pinned by
 commit, so there is no version to ask for). Renovate watches the GitHub
-Actions and opens a pull request for a new version (Mondays before 06:00 UTC).
+Actions and opens a pull request for a new version (the self-hosted Renovate runs every hour; there is no
+schedule in `renovate.json` since 2026-12-29).
 
 - **Threshold.** A known vulnerability of **High or Critical** severity (CVSS
   7.0 or more) in a dependency that the released program uses is fixed (by an
