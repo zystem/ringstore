@@ -21,4 +21,4 @@ jobs:
       id-token: write          # publish the result
       contents: read
       actions: read
-    uses: zystem/ci/.github/workflows/scorecard.yml@3a8d3bd4747eab42f1785230e85e97cf49d3f1ce # v0.1.4
+    uses: zystem/ci/.github/workflows/scorecard.yml@390091a38afd23dffadd9974d1804ed102cf46e2 # v0.1.5
