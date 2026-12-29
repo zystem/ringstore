@@ -1,0 +1,23 @@
+# nim-analyzer, the static analyser of Nim code, is the shared workflow of zystem/ci (pinned by hash; the
+# analyser image is pinned by digest there). SARIF goes to code scanning, the JUnit XML and the SARIF are kept
+# as the artifact `nim-analyzer`. A finding is mended in the code; no rule or file is switched off. The job is
+# named "nim-analyzer", so the required check of the ruleset is "nim-analyzer / nim-analyzer".
+name: nim-analyzer
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  nim-analyzer:
+    permissions:
+      contents: read
+      security-events: write
+    uses: zystem/ci/.github/workflows/nim-analyzer.yml@3a8d3bd4747eab42f1785230e85e97cf49d3f1ce # v0.1.4
+    with:
+      project: src/ringstore.nim
+      deps-script: tools/analyzer_deps.py

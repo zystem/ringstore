@@ -642,7 +642,7 @@ proc parseName(name: string): (char, int64) =
     try:
       return (name[0], parseBiggestInt(parts[0]))
     except ValueError:
-      discard
+      return ('?', 0'i64)
   ('?', 0'i64)
 
 iterator tableFiles*(dir: string): (char, int64, string) =
@@ -1270,7 +1270,8 @@ proc units*(dir: string, level: int): seq[(int64, int)] =
       t.close()
       if u notin seen: seen.add u
     except IOError:
-      discard                      # a damaged file is not offered
+      # a damaged file is not offered
+      stderr.writeLine "store: ", path, " is damaged, not offered: ", getCurrentExceptionMsg()
   seen
 
 proc ownersIn*(dir: string, level: int, fromS, toS: int64): OwnerTable =
@@ -1287,4 +1288,4 @@ proc ownersIn*(dir: string, level: int, fromS, toS: int64): OwnerTable =
     try:
       t.readOwners(result)
     except IOError:
-      discard
+      stderr.writeLine "store: owners of ", path, " cannot be read: ", getCurrentExceptionMsg()

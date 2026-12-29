@@ -76,7 +76,9 @@ proc unitLines*(dir: string, level: int, emit: EmitProc) =
     try:
       emit($first & " " & $slots & " " & hex16(rangeDigest(dir, level, first, slots)))
     except IOError, ValueError:
-      discard                    # a damaged unit is not offered
+      # a damaged unit is not offered
+      stderr.writeLine "repair: unit ", first, " of level ", level, " is damaged, not offered: ",
+                       getCurrentExceptionMsg()
 
 proc presenceLines*(dir: string, level: int, first: int64, slots: int, emit: EmitProc) =
   ## "<key hash> <presence bits>" for every series of a range, then

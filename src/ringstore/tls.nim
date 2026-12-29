@@ -102,8 +102,7 @@ proc `=destroy`(c: TlsClient) =
   if pointer(c.raw) != nil:
     if c.open:
       rs_tls_close(c.raw)
-      try: c.sock.close()
-      except CatchableError: discard
+      c.sock.close()
     rs_tls_free(c.raw)
   `=destroy`(c.sock)         # a custom destructor leaves the fields to us
 
