@@ -206,7 +206,8 @@ proc loadDay(dir: string, day: int64, recs: var seq[EventRec]): bool =
   try:
     moveFile(path, path & ".bad")
   except OSError:
-    discard
+    bump(evErrors)
+    stderr.writeLine "events: ", path, " could not be moved aside: ", getCurrentExceptionMsg()
   false
 
 proc dayFiles(dir: string): seq[int64] =

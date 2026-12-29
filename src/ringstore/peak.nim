@@ -36,7 +36,7 @@ proc statusKib*(field: string): int =
       if line.startsWith(field & ":"):
         return parseInt(line.split(':')[1].strip.split(' ')[0])
   except IOError, ValueError:
-    discard
+    return 0
 
 proc hwm*(m: PeakMeter): int =
   ## The peak of the whole run, KiB.
