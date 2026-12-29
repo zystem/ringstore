@@ -4,6 +4,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Changed** `renovate.json` has no `schedule` any more (it was "before 6am on monday", copied from a template on 2026-12-24 with no reason written down): the self-hosted Renovate opens its pull requests at once, on its hourly run. This changes no released file. **Not run:** the config validator (`renovate-config-validator` did not start on Node 18) and the first run after the merge.
 - **Changed** the long fuzz run is on CiNim (`fuzz-ringstore-weekly`; first run 2026-12-27 passed, as reported by CiNim) in place of Buildbot, which was removed from the cluster on 2026-12-27; `docs/fuzzing.md`, `tools/fuzz.py` and `cflite_batch.yml` name CiNim. This changes no released file. **Not run:** a second weekly run and a run after the cache was wiped.
 - **Added** the public key of the second maintainer (`Juliesergienko`) to the new [docs/allowed_signers](docs/allowed_signers) with the principal `*`, so that she can sign a release tag; the `git tag -v` command of [docs/verifying-releases.md](docs/verifying-releases.md) uses that file. **Not run:** a tag signed with this key.
 - **Changed** the build tools take Nim from the mirror image `ghcr.io/zystem/nim-upstream` (pinned by the digest of its index, every blob checked), not from nim-lang.org, which answered 522 on 2026-12-25. The SBOM names the image digest in place of the SHA-256 of the archive. Nim stays 2.4.0; no released file changes.
