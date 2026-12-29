@@ -52,6 +52,19 @@ were, and a pull request was merged while these three still ran). It needs
 `musl-tools` from the package archive: when the archive is down the job fails
 and the merge waits until it is run again.
 
+## nim-analyzer
+
+`nim-analyzer` is the static analyser of Nim code of the maintainer (the shared workflow of
+[zystem/ci](https://github.com/zystem/ci), pinned by hash in
+[nim-analyzer.yml](../.github/workflows/nim-analyzer.yml)). It checks `src/ringstore.nim` and what it
+imports on every pull request and every push to `main`; SARIF goes to code scanning and the JUnit XML is kept
+as the artifact `nim-analyzer`. It is a required check of `main` (`nim-analyzer / nim-analyzer`, since
+2026-12-29). A finding is mended in the code: no rule, file or level is switched off. The nim-bearssl it needs
+is fetched by `tools/analyzer_deps.py` at the commit pinned in `ringstore.nimble`. The test code is not analysed.
+**Run on 2026-12-29** (analyser 0.3.1): 0 findings; the first run of 2026-12-27 (0.2.0) found seven catches that
+did nothing and one false positive, which the analyser's own release 0.3.1 fixed. **Not run:** the tests'
+code, and analyser 0.3.2.
+
 ## Differences from the glibc build
 
 - `-d:zstdStatic` selects plain `importc` in `src/ringstore/codec.nim`
