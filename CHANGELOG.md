@@ -4,6 +4,7 @@ User-visible changes, newest first. How a release is made: [docs/releasing.md](d
 
 ## Unreleased
 
+- **Changed** [docs/scorecard.md](docs/scorecard.md) has the Scorecard run of 2026-12-30 (score 7.5, `SAST` 10, `Fuzzing` 10) and no longer lists `SAST` as a check that will change. This changes no released file.
 - **Changed** `nim-analyzer / nim-analyzer` is a required check of `main` (ruleset, 2026-12-29); [docs/static.md](docs/static.md) describes it and CONTRIBUTING.md lists the required checks again (`fuzz` was missing). This changes no released file.
 - **Added** nim-analyzer on every pull request and push to `main` (`.github/workflows/nim-analyzer.yml`, the shared workflow of zystem/ci v0.1.4 with analyser 0.3.1; `tools/analyzer_deps.py` fetches the pinned nim-bearssl). SARIF goes to code scanning, the JUnit XML is kept as an artifact. Run on 2026-12-29 on `src/ringstore.nim` with the same script and image: 0 findings, 15 rule cases passed. Not run: the workflow itself on GitHub, the test code (only the program is analysed), and as a required check (the ruleset is not changed yet).
 - **Fixed** seven places that caught an exception and did nothing (found by nim-analyzer, rule NA008): they now write the cause to standard error, count an error or return the documented value (`events.nim`, `peak.nim`, `repair.nim`, `store.nim`, `tls.nim`). The destructor of `TlsClient` no longer wraps `close` in a `try`. `tools/ci.py`: 16 of 16 test programs passed; not run: a real failing disk or socket.
