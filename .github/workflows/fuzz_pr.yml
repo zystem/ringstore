@@ -18,7 +18,7 @@ jobs:
   fuzz:
     permissions:
       contents: read
-    uses: zystem/ci/.github/workflows/fuzz-pr-libfuzzer.yml@390091a38afd23dffadd9974d1804ed102cf46e2 # v0.1.5
+    uses: zystem/ci/.github/workflows/fuzz-pr-libfuzzer.yml@5a16653eef6f69ffbe54e34341fe89508c799501 # v0.1.6
     with:
       seconds: 300
       # the cache folder (pinned Nim, zstd source and libzstd.a) is kept between runs, keyed on the files that pin them;
