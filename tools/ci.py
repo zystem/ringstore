@@ -96,7 +96,7 @@ def deb_member(deb: Path, prefix: str) -> tuple[int, int, str]:
             if name.startswith(prefix):
                 return f.tell(), size, name
             f.seek(size + size % 2, 1)
-    sys.exit(f"ci: {deb.name} has no member {prefix}*")
+    raise SystemExit(f"ci: {deb.name} has no member {prefix}*")
 
 
 def install_nim(dest: Path) -> Path:
