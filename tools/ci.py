@@ -4,8 +4,9 @@ JUnit XML files the tests write, read with an XML parser.
 
     python3 -I tools/ci.py [--install-nim DIR] [--nim-bearssl DIR]
 
---install-nim DIR  pull Nim NIM_VERSION into DIR from the mirror image (checked against its
-                   digest below) and use it; without it `nim` from PATH.
+--install-nim DIR  take Nim NIM_VERSION into DIR from the .deb of the nim-pkg release NIM_RELEASE
+                   (checked against the SHA-256 below, and against its attestation when `gh` is
+                   logged in) and use it; without it `nim` from PATH.
 --nim-bearssl DIR  a checkout of nim-bearssl to build with; without it the
                    commit pinned in ringstore.nimble is fetched, with its
                    BearSSL submodule, into build/deps/nim-bearssl.
@@ -18,7 +19,7 @@ error or was skipped. Exit status 0 only when every program passed.
 
 import argparse
 import hashlib
-import json
+import io
 import os
 import re
 import shutil
@@ -30,11 +31,14 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-NIM_VERSION = "2.4.0"
-# Nim comes from the mirror of the official Docker images of zystem (it does not depend on nim-lang.org, which
-# answered 522 on 2026-12-25): the index of the image, pinned by digest; /opt/nim of its linux/amd64 layers.
-NIM_IMAGE = "zystem/nim-upstream"
-NIM_IMAGE_DIGEST = "sha256:90010b41fe07ef09c9f489062cf04e5b7cbbeeafb03d90058588deab46f2798c"
+# Nim comes only from zystem/nim-pkg (the rule of 2026-12-31): the .deb of a release, pinned by its tag and
+# by the SHA-256 of SHA256SUMS of that release; /opt/nim of the package is taken out, nothing is installed.
+NIM_VERSION = "2.4.2"
+NIM_RELEASE = "nim-2.4.2-r4"
+NIM_DEB = "nim_2.4.2-4_amd64.deb"
+NIM_DEB_SHA256 = "4d7cbb935c1ac4d58b256b976d3631062081e386c83c358294cc77eaaebae58a"
+NIM_REPO = "zystem/nim-pkg"
+NIM_URL = f"https://github.com/{NIM_REPO}/releases/download/{NIM_RELEASE}/{NIM_DEB}"
 BEARSSL_REPO = "https://github.com/zystem/nim-bearssl"
 TEST_TIMEOUT = 600          # seconds per test program
 
@@ -47,65 +51,89 @@ def run(cmd, **kw):
     subprocess.run(cmd, check=True, **kw)
 
 
-def registry_get(path, token, accept, want_digest, out=None):
-    """GET from ghcr.io; the body is checked against `want_digest` (sha256:...). Returns the bytes,
-    or writes them to the file `out` and returns None."""
-    req = urllib.request.Request(f"https://ghcr.io/v2/{NIM_IMAGE}/{path}",
-                                 headers={"User-Agent": "ringstore-ci", "Authorization": "Bearer " + token,
-                                          "Accept": accept})
+def download(url: str, out: Path, sha256: str) -> None:
+    """GET `url` into the file `out`; the body is checked against `sha256` (hex) and the file is removed
+    when it differs."""
+    req = urllib.request.Request(url, headers={"User-Agent": "ringstore-ci"})
     h = hashlib.sha256()
-    chunks = []
-    with urllib.request.urlopen(req, timeout=120) as r:
+    with urllib.request.urlopen(req, timeout=120) as r, open(out, "wb") as f:
         while block := r.read(1 << 20):
             h.update(block)
-            if out is not None:
-                out.write(block)
-            else:
-                chunks.append(block)
-    got = "sha256:" + h.hexdigest()
-    if got != want_digest:
-        sys.exit(f"ci: ghcr.io/{NIM_IMAGE}/{path}: digest {got}, expected {want_digest}")
-    return None if out is not None else b"".join(chunks)
+            f.write(block)
+    if h.hexdigest() != sha256:
+        out.unlink()
+        sys.exit(f"ci: {url}: SHA-256 {h.hexdigest()}, expected {sha256}")
+
+
+def verify_attestation(deb: Path) -> None:
+    """`gh attestation verify` of the package against the repository that built it. It needs `gh` and a
+    login (GH_TOKEN, GITHUB_TOKEN or `gh auth login`); without them only the pinned SHA-256 is checked,
+    and the run says so. A login that is there and a check that fails stop the run."""
+    gh = shutil.which("gh")
+    if gh is None:
+        print(f"ci: attestation of {deb.name} not checked: `gh` is not installed "
+              "(only the SHA-256 pinned in tools/ci.py was checked)", flush=True)
+        return
+    logged_in = bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")) or subprocess.run(
+        [gh, "auth", "status"], capture_output=True).returncode == 0
+    if not logged_in:
+        print(f"ci: attestation of {deb.name} not checked: `gh` has no login "
+              "(only the SHA-256 pinned in tools/ci.py was checked)", flush=True)
+        return
+    run([gh, "attestation", "verify", str(deb), "--repo", NIM_REPO])
+
+
+def deb_member(deb: Path, prefix: str) -> tuple[int, int, str]:
+    """(offset, size, name) of the first member of the ar archive `deb` whose name starts with `prefix`."""
+    with open(deb, "rb") as f:
+        if f.read(8) != b"!<arch>\n":
+            sys.exit(f"ci: {deb.name} is not an ar archive")
+        while header := f.read(60):
+            if len(header) != 60 or header[58:60] != b"`\n":
+                sys.exit(f"ci: {deb.name}: a broken ar header")
+            name = header[0:16].decode("ascii").strip().rstrip("/")
+            size = int(header[48:58].decode("ascii").strip())
+            if name.startswith(prefix):
+                return f.tell(), size, name
+            f.seek(size + size % 2, 1)
+    raise SystemExit(f"ci: {deb.name} has no member {prefix}*")
 
 
 def install_nim(dest: Path) -> Path:
-    """Nim NIM_VERSION into dest/nim-<version>, from the layers of the mirror image (every blob is checked
-    against its digest; only /opt/nim is taken out, with the `data` filter of tarfile)."""
+    """Nim NIM_VERSION into dest/nim-<version>, from the .deb of the nim-pkg release NIM_RELEASE (its SHA-256
+    is pinned above, its attestation is checked when `gh` is logged in; only /opt/nim is taken out, with the
+    `data` filter of tarfile)."""
     nim = dest / f"nim-{NIM_VERSION}" / "bin" / "nim"
     if nim.exists():
         return nim
     dest.mkdir(parents=True, exist_ok=True)
-    print(f"+ pull ghcr.io/{NIM_IMAGE}@{NIM_IMAGE_DIGEST} (Nim {NIM_VERSION})", flush=True)
-    with urllib.request.urlopen(urllib.request.Request(
-            f"https://ghcr.io/token?scope=repository:{NIM_IMAGE}:pull", headers={"User-Agent": "ringstore-ci"}),
-            timeout=60) as r:
-        token = json.load(r)["token"]
-    index = json.loads(registry_get(f"manifests/{NIM_IMAGE_DIGEST}", token,
-                                    "application/vnd.oci.image.index.v1+json", NIM_IMAGE_DIGEST))
-    entries = [m for m in index["manifests"]
-               if m.get("platform", {}).get("os") == "linux" and m["platform"].get("architecture") == "amd64"]
-    if len(entries) != 1:
-        sys.exit(f"ci: the image index has {len(entries)} linux/amd64 manifests, expected 1")
-    manifest = json.loads(registry_get(f"manifests/{entries[0]['digest']}", token,
-                                       "application/vnd.oci.image.manifest.v1+json", entries[0]["digest"]))
+    print(f"+ get {NIM_URL} (Nim {NIM_VERSION})", flush=True)
     stage = Path(tempfile.mkdtemp(prefix="nim-", dir=dest))
     try:
-        for layer in manifest["layers"]:
-            blob = stage / "layer.tar"
-            with open(blob, "wb") as f:
-                registry_get(f"blobs/{layer['digest']}", token, layer["mediaType"], layer["digest"], out=f)
-            with tarfile.open(blob) as t:
-                members = [m for m in t.getmembers() if m.name.startswith("opt/nim/") or m.name == "opt/nim"]
-                t.extractall(stage / "root", members=members, filter="data")
-            blob.unlink()
+        deb = stage / NIM_DEB
+        download(NIM_URL, deb, NIM_DEB_SHA256)
+        verify_attestation(deb)
+        offset, size, name = deb_member(deb, "data.tar")
+        if not name.endswith((".gz", ".xz")):
+            sys.exit(f"ci: {NIM_DEB}: the data member is {name}, expected .gz or .xz")
+        with open(deb, "rb") as f:
+            f.seek(offset)
+            data = io.BytesIO(f.read(size))
+        with tarfile.open(fileobj=data) as t:
+            members = []
+            for m in t.getmembers():
+                m.name = m.name.removeprefix("./")
+                if m.name == "opt/nim" or m.name.startswith("opt/nim/"):
+                    members.append(m)
+            t.extractall(stage / "root", members=members, filter="data")
         src = stage / "root" / "opt" / "nim"
         if not (src / "bin" / "nim").exists():
-            sys.exit("ci: /opt/nim/bin/nim not found in the image")
+            sys.exit(f"ci: /opt/nim/bin/nim not found in {NIM_DEB}")
         shutil.move(str(src), str(dest / f"nim-{NIM_VERSION}"))
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     if not nim.exists():
-        sys.exit(f"ci: {nim} not found after the pull")
+        sys.exit(f"ci: {nim} not found after the unpack")
     return nim
 
 

@@ -138,7 +138,7 @@ the API server (6 nodes, 20 pods), makes test certificates with `openssl`, runs
 one replica for 40 seconds, and asks its read API.
 
 You need `python3`, `openssl` and the binary. Build the binary once (it needs
-`git` and a network to fetch Nim 2.4.0 and BearSSL; this also runs the tests;
+`git` and a network to fetch Nim 2.4.2 (from zystem/nim-pkg) and BearSSL; this also runs the tests;
 it took 2 min 9 s on a developer machine, 2026-12-10):
 
 ```bash
