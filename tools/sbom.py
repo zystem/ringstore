@@ -35,8 +35,9 @@ def pkg(spdx_id, name, version, download, checksum=None, comment=None):
 
 def build(version, created):
     nim = pin("tools/ci.py", r'^NIM_VERSION = "([^"]+)"', "NIM_VERSION")
-    nim_image = pin("tools/ci.py", r'^NIM_IMAGE = "([^"]+)"', "NIM_IMAGE")
-    nim_digest = pin("tools/ci.py", r'^NIM_IMAGE_DIGEST = "sha256:([0-9a-f]{64})"', "NIM_IMAGE_DIGEST")
+    nim_release = pin("tools/ci.py", r'^NIM_RELEASE = "([^"]+)"', "NIM_RELEASE")
+    nim_deb = pin("tools/ci.py", r'^NIM_DEB = "([^"]+)"', "NIM_DEB")
+    nim_sha = pin("tools/ci.py", r'^NIM_DEB_SHA256 = "([0-9a-f]{64})"', "NIM_DEB_SHA256")
     bear = pin("ringstore.nimble", r"nim-bearssl#([0-9a-f]{40})", "the nim-bearssl commit")
     zstd = pin("tools/fetch_zstd.py", r'^VERSION = "([^"]+)"', "zstd VERSION")
     zstd_sha = pin("tools/fetch_zstd.py", r'^SHA256 = "([0-9a-f]{64})"', "zstd SHA256")
@@ -48,9 +49,9 @@ def build(version, created):
             comment="BearSSL (TLS 1.2 and 1.3, MIT) is its submodule; linked into the binary."),
         pkg("SPDXRef-zstd", "zstd", zstd, f"https://github.com/facebook/zstd/releases/download/v{zstd}/zstd-{zstd}.tar.gz",
             zstd_sha, "BSD-3-Clause or GPL-2.0, linked statically into the binary."),
-        pkg("SPDXRef-nim", "nim", nim, f"https://ghcr.io/{nim_image}@sha256:{nim_digest}", None,
-            f"The compiler: a build tool, not part of the binary. Pulled from the image ghcr.io/{nim_image}@sha256:{nim_digest} "
-            "(a mirror of the official Docker image of Nim); that digest is the digest of the image index, not a file checksum."),
+        pkg("SPDXRef-nim", "nim", nim, f"https://github.com/zystem/nim-pkg/releases/download/{nim_release}/{nim_deb}", nim_sha,
+            f"The compiler: a build tool, not part of the binary. /opt/nim of the package {nim_deb} of the release {nim_release} "
+            "of zystem/nim-pkg; the checksum is of that file."),
     ]
     rels = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-ringstore"},
             {"spdxElementId": "SPDXRef-ringstore", "relationshipType": "STATIC_LINK", "relatedSpdxElement": "SPDXRef-nim-bearssl"},

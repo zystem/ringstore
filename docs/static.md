@@ -11,7 +11,7 @@ machine that builds.
 ## Build
 
 Needs `musl-gcc` (Debian and Ubuntu: package `musl-tools`), `ar`, `nim`
-2.4.0 and the nim-bearssl checkout that `tools/ci.py` fetches.
+2.4.2 and the nim-bearssl checkout that `tools/ci.py` fetches.
 
 ```bash
 python3 -I tools/static.py --nim-bearssl build/deps/nim-bearssl

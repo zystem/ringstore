@@ -28,7 +28,7 @@ applications.
 | A weak or wrong TLS setup | `rstls.c`, BearSSL | TLS 1.2 and 1.3 only (BearSSL); the server certificate of the API server is verified against `--ca` with the name `--server-name`; a peer is verified against `--tls-ca` with `--peer-server-name` |
 | A leaked token | the service account token | read from a file at every request and sent only as the `Authorization` header; a missing, empty or multi-line token is an error and is never sent (`tests/t_http.nim`); the ClusterRole is narrow |
 | Memory or file corruption | the process | the program is written in Nim with ORC; unsafe code is the C of BearSSL and zstd, whose sources are pinned |
-| A bad dependency | BearSSL (a fork, a commit pinned in `ringstore.nimble`), zstd 1.5.7 (SHA-256 pinned in `tools/fetch_zstd.py`), Nim 2.4.0 (SHA-256 pinned in `tools/ci.py`), GitHub Actions (pinned by commit) | see "Dependencies" |
+| A bad dependency | BearSSL (a fork, a commit pinned in `ringstore.nimble`), zstd 1.5.7 (SHA-256 pinned in `tools/fetch_zstd.py`), Nim 2.4.2 (nim-pkg release tag and SHA-256 pinned in `tools/ci.py`), GitHub Actions (pinned by commit) | see "Dependencies" |
 
 ## Assurance case
 
@@ -62,7 +62,7 @@ TLS with BearSSL (a fork with TLS 1.3, pinned to a commit). The program supports
 
 | Dependency | How it is pinned | How it is watched |
 |---|---|---|
-| Nim 2.4.0 | SHA-256 in `tools/ci.py` | by hand, when a release of Nim is made; the Nim security notices |
+| Nim 2.4.2 | the `.deb` of the nim-pkg release `nim-2.4.2-r4`: tag and SHA-256 in `tools/ci.py`, attestation checked with `gh attestation verify` when `gh` is logged in | by hand, when a release of Nim is made; the Nim security notices |
 | nim-bearssl (fork) and BearSSL | a commit in `ringstore.nimble` | by hand, at each release; the fork's own history |
 | zstd 1.5.7 | SHA-256 in `tools/fetch_zstd.py` | by hand, at each release; the zstd release notes |
 | GitHub Actions | a commit SHA in the workflows | Renovate (`renovate.json`, the shared preset of zystem/renovatebot) |

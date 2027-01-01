@@ -80,7 +80,7 @@ The ClusterFuzzLite batch above keeps no corpus (it has no storage repository), 
 ## By hand
 
 Needs `clang` with the libFuzzer runtime, and Nim (`--install-nim DIR` fetches
-the pinned one from the mirror image `ghcr.io/zystem/nim-upstream`, every blob checked against its digest).
+the pinned one from the `.deb` of a release of [zystem/nim-pkg](https://github.com/zystem/nim-pkg), checked against the SHA-256 in `tools/ci.py`).
 
 ```bash
 python3 -I tools/fuzz.py --seconds 50 --corpus build/fuzz-corpus --crashes build/fuzz-crashes \

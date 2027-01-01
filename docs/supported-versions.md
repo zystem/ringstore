@@ -19,5 +19,5 @@ that changes it. The data files have a format number
 is refused at start, never changed.
 
 **Tested with:** Kubernetes 1.36 (Talos), 6 nodes, 3 replicas; Helm 3.20;
-Nim 2.4.0 on Ubuntu 24.04 and the static musl build. Not run: other
+Nim 2.4.2 on Ubuntu 24.04 and the static musl build. Not run: other
 Kubernetes versions, other Helm versions, aarch64.

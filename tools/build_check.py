@@ -2,7 +2,7 @@
 """Checks the build flags of tools/ci.py (writes build/build_check.xml, JUnit; the exit code and the XML are the
 verdict):
 
-    python3 -I tools/build_check.py [--nim PATH]
+    python3 -I tools/build_check.py [--nim PATH | --install-nim DIR]
 
 Cases: CC, CFLAGS and LDFLAGS of the environment reach the Nim command line; every warning named in
 STRICT_WARNINGS is one the compiler knows (an unknown name is only a warning of its own, so the compiler is asked);
@@ -60,8 +60,10 @@ def main():
     global NIM
     ap = argparse.ArgumentParser()
     ap.add_argument("--nim", default=None)
+    ap.add_argument("--install-nim", type=Path, default=None,
+                    help="take the pinned Nim into DIR (checked against its SHA-256) and use it")
     a = ap.parse_args()
-    NIM = a.nim or (str(p) if (p := next((ROOT / "build" / "nim").glob("nim-*/bin/nim"), None)) else "nim")
+    NIM = str(ci.install_nim(a.install_nim.resolve())) if a.install_nim else a.nim or (str(p) if (p := next((ROOT / "build" / "nim").glob("nim-*/bin/nim"), None)) else "nim")
     out = ROOT / "build" / "build_check.xml"
     out.parent.mkdir(exist_ok=True)
     suite = ET.Element("testsuite", name="build_check")
