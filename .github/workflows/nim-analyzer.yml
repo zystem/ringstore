@@ -17,7 +17,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    uses: zystem/ci/.github/workflows/nim-analyzer.yml@c67981f49812c00dd958b433df9c6ef9ec0dbc01 # v0.1.7
+    uses: zystem/ci/.github/workflows/nim-analyzer.yml@bb65fd50059b8268489ecbe1dabde18222042cce # v0.1.8
     with:
       project: src/ringstore.nim
       deps-script: tools/analyzer_deps.py
